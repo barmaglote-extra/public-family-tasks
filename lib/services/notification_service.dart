@@ -40,7 +40,6 @@ class NotificationService {
 
     tz.initializeTimeZones();
     _local = tz.local;
-    await requestPermissions();
     _isInitialized = true;
   }
 
@@ -250,7 +249,9 @@ class NotificationService {
       final exactAlarmGranted = await androidPlugin?.requestExactAlarmsPermission();
 
       if (notificationGranted == false || exactAlarmGranted == false) {
-        ScaffoldMessenger.of(navigatorKey.currentContext!).showSnackBar(
+        final context = navigatorKey.currentContext;
+        if (context == null || !context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               "Permissions missing: Notifications: $notificationGranted, Exact Alarms: $exactAlarmGranted",
@@ -258,14 +259,6 @@ class NotificationService {
           ),
         );
       }
-    }
-  }
-
-  Future<void> requestExactAlarmPermission() async {
-    if (Platform.isAndroid) {
-      await _flutterLocalNotificationsPlugin
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestExactAlarmsPermission();
     }
   }
 

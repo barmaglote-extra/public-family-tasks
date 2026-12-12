@@ -62,8 +62,6 @@ Future<void> setupLocator() async {
 
   final notificationService = NotificationService();
   await notificationService.init();
-  await notificationService.requestPermissions();
-  await notificationService.requestExactAlarmPermission();
   locator.registerSingleton<NotificationService>(notificationService);
 
   if (Platform.isAndroid) {
@@ -87,7 +85,9 @@ void main() async {
   runApp(const MyApp());
 
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    locator<NotificationService>().handleLaunchFromNotification();
+    final notificationService = locator<NotificationService>();
+    unawaited(notificationService.requestPermissions());
+    unawaited(notificationService.handleLaunchFromNotification());
     _handleIntentData();
   });
 }
