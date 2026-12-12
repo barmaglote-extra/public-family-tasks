@@ -103,6 +103,8 @@ android {
             optimization {
                 enable = true
             }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
+                'src/main/keepRules/proguard-rules.keep'
             // Always use release signing config for release builds
             signingConfig signingConfigs.release
             println "Release signing config assigned"
