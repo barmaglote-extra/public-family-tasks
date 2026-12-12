@@ -100,12 +100,12 @@ android {
         }
         release {
             println "=== Configuring release build type ==="
-            minifyEnabled true
-            shrinkResources true
+            optimization {
+                enable = true
+            }
             // Always use release signing config for release builds
             signingConfig signingConfigs.release
             println "Release signing config assigned"
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
