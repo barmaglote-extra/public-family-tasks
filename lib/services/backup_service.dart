@@ -85,8 +85,8 @@ class BackupService {
   /// Returns null if the user cancelled, true/false for success/failure
   Future<bool?> importBackup() async {
     try {
-      final result = await FilePicker.pickFiles(type: FileType.any);
-      final pickedPath = result?.files.single.path;
+      final result = await FilePicker.pickFile(type: FileType.any);
+      final pickedPath = result?.path;
       if (pickedPath == null) return null;
 
       // Put the picked file in place of the internal backup,
