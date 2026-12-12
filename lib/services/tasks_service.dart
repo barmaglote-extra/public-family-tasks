@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/models/todo.dart';
 import 'package:tasks/models/todo_data.dart';
@@ -11,19 +10,20 @@ final String columnTaskType = "task_type";
 
 class TasksService {
   static final String _entity = 'tasks';
-  static const String _totalCompletedKey = 'total_completed_tasks';
   late final SQLLiteDB _db;
 
   TasksService() {
     _db = locator<SQLLiteDB>();
   }
 
-  Future<void> addItem(TodoData todoData) async {
-    await _db.addItem(_entity, todoData.toMap());
+  /// Inserts the task and returns its id.
+  Future<int> addItem(TodoData todoData) async {
+    final id = await _db.addItem(_entity, todoData.toMap());
 
     if (kDebugMode) {
       print('Task is added: ${todoData.name}');
     }
+    return id;
   }
 
   Future<Todo?> getItemById(int id) async {
@@ -41,8 +41,15 @@ class TasksService {
     await _db.updateItemById(_entity, id, data);
   }
 
+  /// Deletes the task together with its subtasks, completion history and
+  /// comments (SQLite foreign keys are not enforced, so cascade manually).
   Future<void> deleteItemById(int id) async {
-    await _db.deleteItemById(_entity, id);
+    await _db.executeInTransaction([
+      (txn) => _db.deleteItems(txn, 'task_comments', 'task_id = ?', [id]),
+      (txn) => _db.deleteItems(txn, 'task_completions', 'task_id = ?', [id]),
+      (txn) => _db.deleteItems(txn, 'subtasks', 'task_id = ?', [id]),
+      (txn) => _db.deleteItems(txn, _entity, 'id = ?', [id]),
+    ]);
   }
 
   Future<Map<String, int>> getTaskStats(int collectionId) async {
@@ -105,8 +112,9 @@ class TasksService {
   Future<List<Todo>> searchTasks(String query) async {
     if (query.isEmpty) return [];
     final results = await getItemsByFilter<Todo>(
-      where: 'task_type IN (?, ?) AND (name LIKE ? OR description LIKE ?)',
-      whereArgs: ['regular', 'recurrent', '%$query%', '%$query%'],
+      where: 'task_type IN (?, ?) AND (name LIKE ? OR description LIKE ? '
+          'OR id IN (SELECT task_id FROM task_comments WHERE text LIKE ?))',
+      whereArgs: ['regular', 'recurrent', '%$query%', '%$query%', '%$query%'],
       limit: 20,
     );
     return results ?? [];
@@ -224,66 +232,17 @@ class TasksService {
   }
 
   Future<void> markTaskAsCompleted(int taskId) async {
-    final existing = await _db.getItemByField(_entity, 'id', taskId);
-
-    if (existing == null) {
-      return;
-    }
     await _db.updateItemById(_entity, taskId, {'is_completed': 1});
-    await _updateTotalCompletedCounter(taskId, 1);
   }
 
   Future<void> markTaskAsNotCompleted(int taskId) async {
-    final existing = await _db.getItemByField(_entity, 'id', taskId);
-
-    if (existing == null) {
-      return;
-    }
     await _db.updateItemById(_entity, taskId, {'is_completed': 0});
-    await _updateTotalCompletedCounter(taskId, -1);
   }
 
-  Future<void> _updateTotalCompletedCounter(int taskId, int delta) async {
-    final prefs = await SharedPreferences.getInstance();
-    int current = prefs.getInt(_totalCompletedKey) ?? 0;
-
-    final task = await _db.getItemByField('tasks', 'id', taskId.toString());
-    if (task == null) return;
-
-    final taskType = task['task_type'] as String;
-    if (taskType == 'regular' && delta == 0) {
-      return;
-    }
-
-    int newValue = current + delta;
-    if (newValue < 0) newValue = 0;
-    await prefs.setInt(_totalCompletedKey, newValue);
-  }
-
-  Future<int> _calculateInitialCompletedTasks() async {
-    final regularCompleted = await getItemsByFilter<Todo>(where: 'task_type = ?', whereArgs: ['regular'], limit: 1000);
-
-    int regularCount = regularCompleted?.length ?? 0;
-
-    return regularCount;
-  }
-
-  Future<void> initTotalCompletedCounter() async {
-    final prefs = await SharedPreferences.getInstance();
-    int? initialCount = prefs.getInt(_totalCompletedKey);
-    int currentCount = await _calculateInitialCompletedTasks();
-    if (initialCount == null || initialCount < currentCount) {
-      initialCount = currentCount;
-      await prefs.setInt(_totalCompletedKey, initialCount);
-      if (kDebugMode) {
-        print("Initialized total_completed_tasks to $initialCount");
-      }
-    }
-  }
-
+  /// Number of completed one-time tasks, always computed from the database
+  /// (it used to be a separate SharedPreferences counter that drifted).
   Future<int> getTotalCompletedTasks() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_totalCompletedKey) ?? 0;
+    return _db.countRecords(_entity, where: "task_type = 'regular' AND is_completed = 1");
   }
 
   Future<void> postponeTaskDueDate(int taskId, {int days = 1}) async {

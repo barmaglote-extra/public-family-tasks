@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/app_drawer.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/mixins/navigation_mixin.dart';
@@ -68,11 +69,24 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
     _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
     _todayTasksCountFuture = widget._tasksService.getTodayTasksCount();
     WidgetsBinding.instance.addObserver(this);
-    _updateProvider.addListener(_loadTasks);
+    _updateProvider.addListener(_onDataChanged);
+  }
+
+  void _onDataChanged() {
+    if (!mounted) return;
+    _loadCollection();
+    _loadTasks();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The day may have changed while the app was in background.
+    if (state == AppLifecycleState.resumed) _loadTasks();
   }
 
   Future<void> _loadGridModePreference() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _showTaskGridMode = prefs.getBool(_gridModeKey) ?? false;
     });
@@ -94,33 +108,40 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _updateProvider.removeListener(_loadTasks);
+    _updateProvider.removeListener(_onDataChanged);
+    _animationController.dispose();
     super.dispose();
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _loadTasks() async {
-    setState(() {
-      isLoading = true;
-    });
+    // Spinner only for the first load; reloads update the list in place.
+    if (tasks == null && mounted) {
+      setState(() => isLoading = true);
+    }
+    final generation = ++_loadGeneration;
 
     final loadedTasks = await widget._dueDateTasksService.getDueDateTasks();
     final splitTasks = widget._dueDateTasksService.splitTasksByCompletion(loadedTasks);
-    _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
-    _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
+    final subTasks = await _fetchSubTasks(loadedTasks);
 
-    // Load subtasks for all tasks
-    await _loadSubTasksForAllTasks(loadedTasks);
-
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
-      tasks = loadedTasks;
+      _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
+      _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
+      _todayTasksCountFuture = widget._tasksService.getTodayTasksCount();
+      tasks = loadedTasks ?? [];
       incompleteTasks = splitTasks['incomplete']!;
       completedTasks = splitTasks['completed']!;
+      _taskSubTasks = subTasks;
       isLoading = false;
     });
   }
 
   Future<void> _loadCollection() async {
     final data = await widget._collectionsService.getItems();
+    if (!mounted) return;
     setState(() {
       collections = data;
     });
@@ -163,10 +184,9 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
     _loadTasks();
   }
 
-  Future<void> _loadSubTasksForAllTasks(List<Todo>? tasks) async {
-    if (tasks == null) return;
-
+  Future<Map<int, List<SubTodo>>> _fetchSubTasks(List<Todo>? tasks) async {
     final Map<int, List<SubTodo>> newTaskSubTasks = {};
+    if (tasks == null) return newTaskSubTasks;
 
     for (final task in tasks) {
       if (task is TodoRegular) {
@@ -174,17 +194,13 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
         newTaskSubTasks[task.id] = subTasks ?? [];
       }
     }
-
-    setState(() {
-      _taskSubTasks = newTaskSubTasks;
-    });
+    return newTaskSubTasks;
   }
 
   Future<void> _updateSubTaskState(int subTaskId, bool isCompleted) async {
     await _subTasksService.updateItemById(subTaskId, {
       'is_completed': isCompleted ? 1 : 0,
     });
-    _updateProvider.notifyListeners();
     await _loadTasks();
   }
 
@@ -194,16 +210,16 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
     });
   }
 
-  void _handleTaskRestoration(dynamic deletedTask) {
-    widget._tasksService.addItem(deletedTask.toTodoData());
-    _loadTasks();
+  Future<void> _handleTaskRestoration(dynamic deletedTask) async {
+    await widget._tasksService.addItem(deletedTask.toTodoData());
+    await _loadTasks();
   }
 
   _onBack() {
     if (mounted && Navigator.canPop(context)) {
       Navigator.pop(context, true);
     } else {
-      Navigator.pushNamed(context, "/");
+      Navigator.pushNamedAndRemoveUntil(context, "/", (_) => false);
     }
   }
 
@@ -706,6 +722,7 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          CommentCountBadge(taskId: todo.id),
                           if (todo.urgency != null && todo.urgency! > 0)
                             Container(
                               margin: const EdgeInsets.only(right: 8.0),
@@ -719,6 +736,7 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
                         ],
                       ),
                       onTap: () => _navigateToTaskPage(todo.id),
+                      onLongPress: () => showAddCommentDialog(context, taskId: todo.id, taskName: todo.name),
                     ),
                   ),
                 ),
@@ -993,6 +1011,7 @@ class _TasksDueDatePageState extends State<TasksDueDatePage>
           },
           child: GestureDetector(
             onTap: () => _navigateToTaskPage(todo.id),
+            onLongPress: () => showAddCommentDialog(context, taskId: todo.id, taskName: todo.name),
             child: Container(
               decoration: BoxDecoration(
                 color: todo.isCompleted ? Colors.green.shade50 : Colors.white,

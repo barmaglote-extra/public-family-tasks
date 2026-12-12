@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:table_calendar/table_calendar.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/app_drawer.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/mixins/navigation_mixin.dart';
@@ -12,6 +13,7 @@ import 'package:tasks/pages/task_page.dart';
 import 'package:tasks/services/due_date_tasks_service.dart';
 import 'package:tasks/services/recurring_tasks_service.dart';
 import 'package:tasks/services/tasks_service.dart';
+import 'package:tasks/services/update_provider.dart';
 
 class CalendarPage extends StatefulWidget {
   const CalendarPage({super.key});
@@ -28,6 +30,8 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
   late Future<Map<DateTime, ({int total, int completed})>> _taskCountFuture;
   late Future<Map<String, int>> _dueDateTasksStatsFuture;
   late Future<Map<String, int>> _recurringTasksStatsFuture;
+  late Future<int> _todayTasksCountFuture;
+  final _updateProvider = locator<UpdateProvider>();
   final _dueDateTasksService = locator<DueDateTasksService>();
   final _recurringTasksService = locator<RecurringTasksService>();
   late AnimationController _animationController;
@@ -43,7 +47,16 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
     _tasksFuture = _tasksService.getRegularTasksByDate(_focusedDay);
     _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
     _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
+    _todayTasksCountFuture = _tasksService.getTodayTasksCount();
     _updateTaskCountFuture(_focusedDay);
+    _updateProvider.addListener(_refreshAll);
+  }
+
+  @override
+  void dispose() {
+    _updateProvider.removeListener(_refreshAll);
+    _animationController.dispose();
+    super.dispose();
   }
 
   void _navigateToNewTaskPage() async {
@@ -111,11 +124,13 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
   }
 
   void _refreshAll() {
+    if (!mounted) return;
     setState(() {
       _tasksFuture = _tasksService.getRegularTasksByDate(_selectedDay!);
       _updateTaskCountFuture(_focusedDay);
       _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
       _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
+      _todayTasksCountFuture = _tasksService.getTodayTasksCount();
     });
   }
 
@@ -295,6 +310,7 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    CommentCountBadge(taskId: todo.id),
                     if (todo.urgency != null && todo.urgency! > 0)
                       Container(
                         margin: const EdgeInsets.only(right: 8.0),
@@ -307,6 +323,7 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
                   ],
                 ),
                 onTap: () => _navigateToTaskPage(todo.id),
+                onLongPress: () => showAddCommentDialog(context, taskId: todo.id, taskName: todo.name),
               ),
             ),
           ),
@@ -415,7 +432,7 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
                 child: FutureBuilder<List<Todo>>(
                   future: _tasksFuture,
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
+                    if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     } else if (snapshot.hasError) {
                       return Center(
@@ -585,7 +602,7 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
           },
         ),
         bottomNavigationBar: FutureBuilder(
-          future: Future.wait([_dueDateTasksStatsFuture, _recurringTasksStatsFuture, _tasksFuture]),
+          future: Future.wait([_dueDateTasksStatsFuture, _recurringTasksStatsFuture, _todayTasksCountFuture]),
           builder: (context, AsyncSnapshot<List<dynamic>> snapshot) {
             int dueDatePending = 0;
             int recurringPending = 0;
@@ -594,11 +611,11 @@ class _CalendarPageState extends State<CalendarPage> with NavigationMixin, BackB
             if (snapshot.hasData) {
               final dueDateStats = snapshot.data![0] as Map<String, int>;
               final recurringStats = snapshot.data![1] as Map<String, int>;
-              final todayTasksList = snapshot.data![2] as List<Todo>;
 
               dueDatePending = (dueDateStats['total'] ?? 0) - (dueDateStats['completed'] ?? 0);
               recurringPending = (recurringStats['total'] ?? 0) - (recurringStats['completed'] ?? 0);
-              todayTasks = todayTasksList.where((t) => !t.isCompleted).length;
+              // Badge = today's open tasks, not the tasks of the selected day.
+              todayTasks = snapshot.data![2] as int;
             }
 
             return buildBottomNavigationBar(dueDatePending, recurringPending, todayTasks: todayTasks);

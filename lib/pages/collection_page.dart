@@ -79,20 +79,35 @@ class _CollectionPageState extends State<CollectionPage> with TickerProviderStat
     _loadGridModePreferences();
     _loadCollection();
     _loadTasks();
-    _todayTasksCountFuture = widget._tasksService.getTodayTasksCount();
-    _dueDateTasksStatsFuture = widget._dueDateTasksService.getDueDateTasksStats();
-    _recurringTasksStatsFuture = widget._recurringTasksService.getTodayRecurringTasksStats();
+    _loadBadges();
+    widget._updateProvider.addListener(_onDataChanged);
   }
 
   @override
   void dispose() {
+    widget._updateProvider.removeListener(_onDataChanged);
     _tabController.dispose();
     _animationController.dispose();
     super.dispose();
   }
 
+  void _loadBadges() {
+    _todayTasksCountFuture = widget._tasksService.getTodayTasksCount();
+    _dueDateTasksStatsFuture = widget._dueDateTasksService.getDueDateTasksStats();
+    _recurringTasksStatsFuture = widget._recurringTasksService.getTodayRecurringTasksStats();
+  }
+
+  /// Called after any DB write in the app (see UpdateProvider).
+  void _onDataChanged() {
+    if (!mounted) return;
+    _loadCollection();
+    _loadTasks();
+    setState(_loadBadges);
+  }
+
   Future<void> _loadGridModePreferences() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _regularTasksGridMode = prefs.getBool(_regularGridModeKey) ?? false;
       _recurrentTasksGridMode = prefs.getBool(_recurrentGridModeKey) ?? false;
@@ -139,11 +154,15 @@ class _CollectionPageState extends State<CollectionPage> with TickerProviderStat
         : task.isCompleted;
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _loadTasks() async {
-    setState(() {
-      isLoading = true;
-      _localTaskCompletionOverride.clear(); // Clear any local overrides
-    });
+    // Only show the spinner on the first load; later reloads (triggered by
+    // UpdateProvider) replace the data in place without flicker.
+    if (tasks == null && mounted) {
+      setState(() => isLoading = true);
+    }
+    final generation = ++_loadGeneration;
 
     final regular = await widget._tasksService
         .getItemsByField({TodoFields.collectionId: widget.collectionId, TodoFields.taskType: 'regular'});
@@ -151,15 +170,17 @@ class _CollectionPageState extends State<CollectionPage> with TickerProviderStat
     final recurrent = await widget._tasksService
         .getItemsByField({TodoFields.collectionId: widget.collectionId, TodoFields.taskType: 'recurrent'});
 
-    // Load completion status for recurrent tasks
-    if (recurrent != null && recurrent.isNotEmpty) {
-      _recurrentTasksCompletionStatus =
-          await widget._recurringTasksService.getTodayCompletionStatuses(recurrent.cast<TodoRecurrent>());
-    }
+    final statuses = (recurrent != null && recurrent.isNotEmpty)
+        ? await widget._recurringTasksService.getTodayCompletionStatuses(recurrent.cast<TodoRecurrent>())
+        : <int, bool>{};
 
+    // Ignore results of an older load that finished after a newer one.
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
-      tasks = regular;
+      tasks = regular ?? [];
       recurrentTasks = recurrent ?? [];
+      _recurrentTasksCompletionStatus = statuses;
+      _localTaskCompletionOverride.clear();
       isLoading = false;
       _updateTasks();
     });
@@ -167,6 +188,7 @@ class _CollectionPageState extends State<CollectionPage> with TickerProviderStat
 
   Future<void> _loadCollection() async {
     final data = await widget._collectionsService.getItemById(widget.collectionId);
+    if (!mounted) return;
     setState(() {
       collection = data;
     });
@@ -248,17 +270,10 @@ class _CollectionPageState extends State<CollectionPage> with TickerProviderStat
           ? widget._tasksService.markTaskAsCompleted(id)
           : widget._tasksService.markTaskAsNotCompleted(id));
 
-      // Remove override after successful database update and reload tasks
-      setState(() {
-        _localTaskCompletionOverride.remove(id);
-      });
-
-      // Reload tasks from database to get updated state
+      // Reload tasks from database to get updated state (also clears overrides)
       await _loadTasks();
-
-      // Notify listeners
-      widget._updateProvider.notifyListeners();
     } catch (e) {
+      if (!mounted) return;
       // If database update fails, revert the local override
       setState(() {
         _localTaskCompletionOverride.remove(id);
@@ -274,52 +289,20 @@ class _CollectionPageState extends State<CollectionPage> with TickerProviderStat
     }
   }
 
-  void _handleTaskRestoration(dynamic deletedTask) {
-    widget._tasksService.addItem(deletedTask.toTodoData());
-    _loadTasks();
+  Future<void> _handleTaskRestoration(dynamic deletedTask) async {
+    await widget._tasksService.addItem(deletedTask.toTodoData());
+    await _loadTasks();
   }
 
   Future<void> _toggleRecurrentTaskCompletion(TodoRecurrent task) async {
-    DateTime completionDate;
-
-    switch (task.recurrenceInterval?.toLowerCase()) {
-      case 'weekly':
-        final now = DateTime.now();
-        final daysSinceMonday = (now.weekday - DateTime.monday) % 7;
-        completionDate = now
-            .subtract(Duration(days: daysSinceMonday))
-            .copyWith(hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0);
-        break;
-      case 'monthly':
-        final now = DateTime.now();
-        completionDate = DateTime(now.year, now.month, 1);
-        break;
-      case 'daily':
-      default:
-        final now = DateTime.now();
-        completionDate = DateTime(now.year, now.month, now.day);
-        break;
-    }
-
-    final currentStatus = _recurrentTasksCompletionStatus[task.id] ?? false;
-    final newStatus = !currentStatus;
+    final newStatus = !(_recurrentTasksCompletionStatus[task.id] ?? false);
 
     setState(() {
       _recurrentTasksCompletionStatus[task.id] = newStatus;
     });
 
-    if (newStatus) {
-      await widget._taskCompletionsService.markTaskAsCompleted(task.id, completionDate);
-    } else {
-      await widget._taskCompletionsService.markTaskAsNotCompleted(task.id, completionDate);
-    }
-
-    // Refresh completion status
-    if (recurrentTasks.isNotEmpty) {
-      _recurrentTasksCompletionStatus =
-          await widget._recurringTasksService.getTodayCompletionStatuses(recurrentTasks.cast<TodoRecurrent>());
-    }
-    setState(() {});
+    // The write notifies UpdateProvider, which reloads this page.
+    await widget._taskCompletionsService.setCompletedInCurrentPeriod(task.id, task.recurrenceInterval, newStatus);
   }
 
   void _navigateToEditCollectionPage() async {

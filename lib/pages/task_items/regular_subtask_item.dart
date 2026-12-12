@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/models/subtodo.dart';
 import 'package:tasks/models/todo_collection.dart';
 
@@ -74,10 +75,16 @@ class RegularSubTaskItem extends StatelessWidget {
           decoration: task.isCompleted ? TextDecoration.lineThrough : null,
         ),
       ),
-      trailing: Text(
-        task.dueDate != null
-            ? (showCollection ? _daysDifferenceText(task.dueDate!) : DateFormat('dd.MM.yyyy').format(task.dueDate!))
-            : '',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CommentCountBadge(subtaskId: task.id),
+          Text(
+            task.dueDate != null
+                ? (showCollection ? _daysDifferenceText(task.dueDate!) : DateFormat('dd.MM.yyyy').format(task.dueDate!))
+                : '',
+          ),
+        ],
       ),
       subtitle: task.description != null && task.description!.isNotEmpty
           ? Text(
@@ -104,6 +111,7 @@ class RegularSubTaskItem extends StatelessWidget {
         ],
       ),
       onTap: () => onTaskTap(task.id),
+      onLongPress: () => showAddCommentDialog(context, taskId: task.taskId, subtaskId: task.id, taskName: task.name),
     );
 
     return Container(

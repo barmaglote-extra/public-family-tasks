@@ -6,6 +6,7 @@ import 'package:tasks/main.dart';
 import 'package:tasks/models/subtodo.dart';
 import 'package:tasks/models/todo_regular.dart';
 import 'package:tasks/models/todo_recurrent.dart';
+import 'package:tasks/services/comments_service.dart';
 import 'package:tasks/services/sub_tasks_service.dart';
 import 'package:tasks/services/tasks_service.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +14,7 @@ import 'package:intl/intl.dart';
 class ShareService {
   final _tasksService = locator<TasksService>();
   final _subTasksService = locator<SubTasksService>();
+  final _commentsService = locator<CommentsService>();
 
   /// Share a task as JSON file
   Future<void> shareTask(int taskId) async {
@@ -42,18 +44,17 @@ class ShareService {
     // Get subtasks for regular tasks only
     if (task.taskType == 'regular') {
       final subTasksList = await _subTasksService.getItemsByField<SubTodo>({'task_id': taskId});
-      if (subTasksList != null) {
-        subtasks = subTasksList
-            .map((subtask) => {
-                  'id': subtask.id,
-                  'name': subtask.name,
-                  'description': subtask.description,
-                  'isCompleted': subtask.isCompleted,
-                  'urgency': subtask.urgency,
-                  'dueDate': subtask.dueDate?.millisecondsSinceEpoch,
-                  'orderIndex': subtask.orderIndex,
-                })
-            .toList();
+      for (final subtask in subTasksList ?? <SubTodo>[]) {
+        subtasks.add({
+          'id': subtask.id,
+          'name': subtask.name,
+          'description': subtask.description,
+          'isCompleted': subtask.isCompleted,
+          'urgency': subtask.urgency,
+          'dueDate': subtask.dueDate?.millisecondsSinceEpoch,
+          'orderIndex': subtask.orderIndex,
+          'comments': await _commentTexts(subtaskId: subtask.id),
+        });
       }
     }
 
@@ -69,10 +70,19 @@ class ShareService {
         'taskType': task.taskType,
         'dueDate': task.taskType == 'regular' ? (task as TodoRegular).dueDate?.millisecondsSinceEpoch : null,
         'recurrenceInterval': task.taskType == 'recurrent' ? (task as TodoRecurrent).recurrenceInterval : null,
+        // Oldest first, so importing re-creates them in the original order.
+        'comments': await _commentTexts(taskId: taskId),
       },
       'subtasks': subtasks,
       'subtaskCount': subtasks.length,
     };
+  }
+
+  Future<List<String>> _commentTexts({int? taskId, int? subtaskId}) async {
+    final comments = subtaskId != null
+        ? await _commentsService.getSubtaskComments(subtaskId)
+        : await _commentsService.getTaskComments(taskId!);
+    return comments.reversed.map((c) => c.text).toList();
   }
 
   /// Create temporary file for sharing
@@ -109,6 +119,12 @@ class ShareService {
     }
   }
 
+  /// Comments are a list of strings (files from older app versions have none).
+  static List<String> _parseComments(dynamic value) {
+    if (value is! List) return [];
+    return value.whereType<String>().where((s) => s.trim().isNotEmpty).toList();
+  }
+
   /// Parse imported task data for NewTaskPage
   Map<String, dynamic> parseImportedTaskForForm(Map<String, dynamic> importedData) {
     final taskData = importedData['task'] as Map<String, dynamic>;
@@ -121,6 +137,7 @@ class ShareService {
       'taskType': taskData['taskType'] as String? ?? 'regular',
       'dueDate': taskData['dueDate'] != null ? DateTime.fromMillisecondsSinceEpoch(taskData['dueDate'] as int) : null,
       'recurrenceInterval': taskData['recurrenceInterval'] as String?,
+      'comments': _parseComments(taskData['comments']),
       'subtasks': subtasks
           .map((subtask) => {
                 'name': subtask['name'] as String? ?? '',
@@ -128,6 +145,7 @@ class ShareService {
                 'urgency': subtask['urgency'] as int? ?? 0,
                 'dueDate':
                     subtask['dueDate'] != null ? DateTime.fromMillisecondsSinceEpoch(subtask['dueDate'] as int) : null,
+                'comments': _parseComments(subtask['comments']),
               })
           .toList(),
       'isImported': true, // Flag to indicate this is imported data

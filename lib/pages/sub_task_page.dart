@@ -15,9 +15,10 @@ import 'package:tasks/services/notification_service.dart';
 import 'package:tasks/services/sub_tasks_service.dart';
 import 'package:tasks/services/tasks_service.dart';
 import 'package:tasks/services/update_provider.dart';
+import 'package:tasks/utils/date_utils.dart';
 import 'package:tasks/widgets/date_picker_field.dart';
 import 'package:tasks/widgets/localized_text.dart';
-import 'package:tasks/widgets/task_comments_field.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/widgets/task_description_field.dart';
 import 'package:tasks/widgets/task_name_field.dart';
 import 'package:tasks/widgets/urgency_dropdown.dart';
@@ -47,7 +48,6 @@ class _SubTasksPageState extends State<SubTaskPage> {
   String? repeatPeriod;
   final TextEditingController _nameFieldController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  final TextEditingController _commentsController = TextEditingController();
   final TextEditingController _dueDateController = TextEditingController();
   var _notifications = List<TaskNotification>.empty();
 
@@ -59,6 +59,7 @@ class _SubTasksPageState extends State<SubTaskPage> {
 
   Future<void> _loadSubTask() async {
     final data = await widget._subTasksService.getItemById(widget.taskId);
+    if (!mounted) return;
     setState(() {
       subTask = data;
       if (data != null) {
@@ -73,6 +74,7 @@ class _SubTasksPageState extends State<SubTaskPage> {
   Future<void> _loadTask() async {
     if (subTask == null) return;
     final data = await widget._tasksService.getItemById(subTask!.taskId);
+    if (!mounted) return;
     setState(() {
       task = data;
     });
@@ -83,6 +85,7 @@ class _SubTasksPageState extends State<SubTaskPage> {
   Future<void> _loadCollection() async {
     if (task == null) return;
     final data = await widget._collectionsService.getItemById(task!.collectionId);
+    if (!mounted) return;
     setState(() {
       collection = data;
     });
@@ -92,6 +95,7 @@ class _SubTasksPageState extends State<SubTaskPage> {
     if (subTask == null) return;
     final data =
         await widget._notificationService.getNotificationsByTaskId(subTask!.id, true) ?? List<TaskNotification>.empty();
+    if (!mounted) return;
     setState(() {
       _notifications = data;
     });
@@ -135,7 +139,7 @@ class _SubTasksPageState extends State<SubTaskPage> {
     await _loadNotifications();
   }
 
-  _onEditSave() {
+  Future<void> _onEditSave() async {
     if (_isEditMode) {
       if (_nameFieldController.text == '') {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -148,23 +152,24 @@ class _SubTasksPageState extends State<SubTaskPage> {
         return;
       }
 
-      widget._subTasksService.updateItemById(subTask!.id, {
+      // The field is pre-filled as dd.MM.yyyy but the picker writes
+      // yyyy-MM-dd; accept both so saving doesn't wipe the due date.
+      final dueDate = parseFormDate(_dueDateController.value.text);
+      await widget._subTasksService.updateItemById(subTask!.id, {
         SubtaskFields.name: _nameFieldController.text,
         SubtaskFields.description: _descriptionController.text,
-        SubtaskFields.comments: _commentsController.text,
         SubtaskFields.urgency: urgency,
-        SubtaskFields.dueDate: DateTime.tryParse(_dueDateController.value.text)?.millisecondsSinceEpoch
+        SubtaskFields.dueDate: dueDate?.millisecondsSinceEpoch
       });
-      widget._updateProvider.notifyListeners();
+      if (!mounted) return;
       setState(() {
         _isEditMode = false;
       });
-      _loadSubTask();
+      await _loadSubTask();
     } else {
       setState(() {
         _nameFieldController.text = subTask!.name;
         _descriptionController.text = subTask!.description ?? '';
-        _commentsController.text = subTask!.comments ?? '';
         _dueDateController.text = subTask!.dueDate != null ? DateFormat('dd.MM.yyyy').format(subTask!.dueDate!) : '';
         _isEditMode = true;
       });
@@ -190,7 +195,7 @@ class _SubTasksPageState extends State<SubTaskPage> {
     if (subTask?.id == null) return;
     await widget._subTasksService
         .updateItemById(subTask!.id, {SubtaskFields.isCompleted: subTask!.isCompleted == true ? 0 : 1});
-    _loadSubTask();
+    await _loadSubTask();
   }
 
   Color _getDueDateBorderColor(DateTime? dueDate, bool isCompleted) {
@@ -213,7 +218,6 @@ class _SubTasksPageState extends State<SubTaskPage> {
   void dispose() {
     _nameFieldController.dispose();
     _descriptionController.dispose();
-    _commentsController.dispose();
     _dueDateController.dispose();
     super.dispose();
   }
@@ -296,10 +300,6 @@ class _SubTasksPageState extends State<SubTaskPage> {
                               const Text("Description",
                                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
                               TaskDescriptionField(controller: _descriptionController),
-                              const SizedBox(height: 10),
-                              const Text("Comments",
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
-                              TaskCommentsField(controller: _commentsController),
                               const SizedBox(height: 10),
                               const Text("Importance",
                                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
@@ -400,19 +400,6 @@ class _SubTasksPageState extends State<SubTaskPage> {
                                 ),
                                 Text(subTask?.description ?? context.tr('common.no_data'),
                                     style: const TextStyle(fontSize: 14)),
-                                if (subTask?.comments != null && subTask!.comments!.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  Consumer<LocalizationService>(
-                                    builder: (context, localizationService, child) {
-                                      return Text(
-                                        localizationService.translate('task_details.comments'),
-                                        style: const TextStyle(
-                                            fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blueGrey),
-                                      );
-                                    },
-                                  ),
-                                  Text(subTask!.comments!, style: const TextStyle(fontSize: 14)),
-                                ],
                                 const SizedBox(height: 10),
                                 Consumer<LocalizationService>(
                                   builder: (context, localizationService, child) {
@@ -468,6 +455,12 @@ class _SubTasksPageState extends State<SubTaskPage> {
                         ),
                       ),
                       const SizedBox(height: 16),
+
+                      // Comments: can be added/edited without entering edit mode
+                      if (subTask != null) ...[
+                        CommentsSection(taskId: subTask!.taskId, subtaskId: subTask!.id),
+                        const SizedBox(height: 16),
+                      ],
 
                       // Reminders Card (only if reminders exist)
                       if (!_isEditMode && subTask != null && _notifications.isNotEmpty) ...[

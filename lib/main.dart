@@ -19,6 +19,7 @@ import 'package:get_it/get_it.dart';
 import 'package:tasks/pages/today_recurrent_tasks_page.dart';
 import 'package:tasks/repository/sqllitedb.dart';
 import 'package:tasks/services/collections_service.dart';
+import 'package:tasks/services/comments_service.dart';
 import 'package:tasks/services/due_date_tasks_service.dart';
 import 'package:tasks/services/notification_service.dart';
 import 'package:tasks/services/recurring_tasks_service.dart';
@@ -57,6 +58,7 @@ Future<void> setupLocator() async {
   locator.registerLazySingleton<LocalizationService>(() => LocalizationService());
   locator.registerLazySingleton<TemplatesService>(() => TemplatesService());
   locator.registerLazySingleton<DefaultCollectionsService>(() => DefaultCollectionsService());
+  locator.registerLazySingleton<CommentsService>(() => CommentsService());
 
   final notificationService = NotificationService();
   await notificationService.init();
@@ -76,7 +78,6 @@ void main() async {
   await initializeDateFormatting('en_US', null);
   await setupLocator();
   await locator<LocalizationService>().loadLanguage();
-  await locator<TasksService>().initTotalCompletedCounter();
   await locator<SubTasksService>().initializeOrderIndexes();
 
   // Initialize default collections

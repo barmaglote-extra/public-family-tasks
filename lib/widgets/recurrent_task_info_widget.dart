@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/services/task_completions_service.dart';
+import 'package:tasks/services/update_provider.dart';
 import 'package:intl/intl.dart';
 import 'package:tasks/utils/date_utils.dart';
 
@@ -23,18 +24,31 @@ class _RecurrentTaskInfoWidgetState extends State<RecurrentTaskInfoWidget> {
   List<bool> _completionStatus = [];
   Map<int, int> _daysInMonth = {};
   int _totalUnits = 0;
-  late DateTime _startOfYear; // Убираем DateTime.now()
+
+  /// First day of every period (cell) of the selected year.
+  List<DateTime> _units = [];
+  late DateTime _startOfYear;
   final DateTime _currentYear = DateTime.now();
+  final _updateProvider = locator<UpdateProvider>();
+  int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
     _startOfYear = DateTime(_currentYear.year, 1, 1);
     _loadCompletionData();
+    _updateProvider.addListener(_loadCompletionData);
+  }
+
+  @override
+  void dispose() {
+    _updateProvider.removeListener(_loadCompletionData);
+    super.dispose();
   }
 
   Future<void> _toggleTaskCompletion(DateTime date, int index) async {
-    bool newStatus = !_completionStatus[index];
+    if (index >= _completionStatus.length) return;
+    final newStatus = !_completionStatus[index];
 
     setState(() {
       _completionStatus[index] = newStatus;
@@ -44,104 +58,64 @@ class _RecurrentTaskInfoWidgetState extends State<RecurrentTaskInfoWidget> {
       await widget._taskCompletionsService.markTaskAsCompleted(widget.taskId, date);
     } else {
       await widget._taskCompletionsService
-          .markTaskAsNotCompleted(widget.taskId, date, recurrenceRule: widget.recurrenceRule);
+          .markTaskAsNotCompleted(widget.taskId, date, recurrenceRule: widget.recurrenceRule ?? 'daily');
+    }
+  }
+
+  /// Period starts shown for [year]; weeks are ISO weeks of that ISO year
+  /// (52 or 53 of them, the first may start in late December).
+  List<DateTime> _buildUnits(int year) {
+    switch (widget.recurrenceRule) {
+      case 'daily':
+        return [for (var d = DateTime(year, 1, 1); d.year == year; d = addDays(d, 1)) d];
+      case 'weekly':
+        final result = <DateTime>[];
+        final nextYearStart = startOfIsoWeek(DateTime(year + 1, 1, 4));
+        for (var monday = startOfIsoWeek(DateTime(year, 1, 4)); monday.isBefore(nextYearStart); monday = addDays(monday, 7)) {
+          result.add(monday);
+        }
+        return result;
+      case 'monthly':
+        return [for (int m = 1; m <= 12; m++) DateTime(year, m, 1)];
+      case 'yearly':
+        return [DateTime(year, 1, 1)];
+      default:
+        return [];
     }
   }
 
   Future<void> _loadCompletionData() async {
-    _startOfYear = DateTime(_startOfYear.year, 1, 1); // Начало года
-    DateTime endOfYear = DateTime(_startOfYear.year, 12, 31);
+    final generation = ++_loadGeneration;
+    final year = _startOfYear.year;
+    final units = _buildUnits(year);
+    final rule = widget.recurrenceRule ?? 'daily';
 
-    List<DateTime> completions =
-        await widget._taskCompletionsService.getTaskCompletions(widget.taskId, _startOfYear, endOfYear, 400);
+    _daysInMonth = {for (int month = 1; month <= 12; month++) month: DateTime(year, month + 1, 0).day};
 
-    _daysInMonth = {for (int month = 1; month <= 12; month++) month: DateTime(_startOfYear.year, month + 1, 0).day};
+    final statusList = List.generate(units.length, (_) => false);
+    if (units.isNotEmpty) {
+      final from = periodFor(rule, units.first).start;
+      final to = periodFor(rule, units.last).end;
+      final completions = await widget._taskCompletionsService.getTaskCompletions(widget.taskId, from, to, 1000);
 
-    switch (widget.recurrenceRule) {
-      case 'daily':
-        _totalUnits = DateTime(_startOfYear.year, 2, 29).day == 29 ? 366 : 365;
-        break;
-      case 'weekly':
-        _totalUnits = 52;
-        break;
-      case 'monthly':
-        _totalUnits = 12;
-        break;
-      case 'yearly':
-        _totalUnits = 1;
-        break;
-      default:
-        _totalUnits = 0;
-    }
-
-    List<bool> statusList = List.generate(_totalUnits, (index) => false);
-
-    for (var completion in completions) {
-      int? index;
-      if (widget.recurrenceRule == 'daily') {
-        for (int i = 0; i < _totalUnits; i++) {
-          DateTime expectedDate = _startOfYear.add(Duration(days: i));
-          if (completion.year == expectedDate.year &&
-              completion.month == expectedDate.month &&
-              completion.day == expectedDate.day) {
-            index = i;
-            break;
-          }
-        }
-      } else if (widget.recurrenceRule == 'weekly') {
-        DateTime firstDayOfYear = DateTime(_startOfYear.year, 1, 1);
-        int daysToMonday = (DateTime.monday - firstDayOfYear.weekday + 7) % 7;
-        DateTime firstMonday = firstDayOfYear.add(Duration(days: daysToMonday));
-        firstMonday = DateTime(firstMonday.year, firstMonday.month, firstMonday.day);
-        for (int i = 0; i < _totalUnits; i++) {
-          DateTime weekStart = firstMonday.add(Duration(days: i * 7));
-          weekStart = DateTime(weekStart.year, weekStart.month, weekStart.day);
-          DateTime weekEnd = weekStart.add(Duration(days: 6));
-          weekEnd = DateTime(weekEnd.year, weekEnd.month, weekEnd.day);
-          if (completion.isAtSameMomentAs(weekStart) ||
-              (completion.isAfter(weekStart) && completion.isBefore(weekEnd.add(Duration(milliseconds: 1))))) {
-            index = i;
-            break;
-          }
-        }
-      } else if (widget.recurrenceRule == 'monthly') {
-        for (int i = 0; i < _totalUnits; i++) {
-          DateTime monthDate = DateTime(_startOfYear.year, i + 1, 1);
-          if (completion.year == monthDate.year && completion.month == monthDate.month) {
-            index = i;
-            break;
-          }
-        }
-      } else if (widget.recurrenceRule == 'yearly') {
-        if (completion.year == _startOfYear.year) {
-          index = 0;
-        }
-      }
-
-      if (index != null && index >= 0 && index < _totalUnits) {
-        statusList[index] = true;
+      for (int i = 0; i < units.length; i++) {
+        final period = periodFor(rule, units[i]);
+        statusList[i] = completions.any((c) => !c.isBefore(period.start) && !c.isAfter(period.end));
       }
     }
 
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
+      _units = units;
+      _totalUnits = units.length;
       _completionStatus = statusList;
     });
   }
 
   bool _isCurrentPeriod(DateTime date, int index) {
-    final now = DateTime.now();
-    switch (widget.recurrenceRule) {
-      case 'daily':
-        return date.year == now.year && date.month == now.month && date.day == now.day;
-      case 'weekly':
-        return _startOfYear.year == now.year && getISOWeekNumber(date) == getISOWeekNumber(now);
-      case 'monthly':
-        return date.year == now.year && date.month == now.month;
-      case 'yearly':
-        return date.year == now.year;
-      default:
-        return false;
-    }
+    final rule = widget.recurrenceRule;
+    if (rule == null) return false;
+    return periodFor(rule, date).start == currentPeriod(rule).start;
   }
 
   @override
@@ -219,8 +193,8 @@ class _RecurrentTaskInfoWidgetState extends State<RecurrentTaskInfoWidget> {
               runSpacing: 5,
               children: List.generate(days, (day) {
                 int dayOfYear = total + day;
-                DateTime currentDate = _startOfYear.add(Duration(days: dayOfYear));
-                currentDate = DateTime(currentDate.year, currentDate.month, currentDate.day);
+                // Calendar arithmetic (not Duration) so DST changes don't shift days.
+                DateTime currentDate = DateTime(_startOfYear.year, month + 1, day + 1);
                 bool isCompleted = (dayOfYear < _completionStatus.length) && _completionStatus[dayOfYear];
                 bool isCurrent = _isCurrentPeriod(currentDate, dayOfYear);
 
@@ -271,10 +245,6 @@ class _RecurrentTaskInfoWidgetState extends State<RecurrentTaskInfoWidget> {
   }
 
   Widget _buildWeeklyView() {
-    DateTime firstDayOfYear = DateTime(_startOfYear.year, 1, 1);
-    int daysToMonday = (DateTime.monday - firstDayOfYear.weekday + 7) % 7;
-    DateTime firstMonday = firstDayOfYear.add(Duration(days: daysToMonday));
-
     return Padding(
       padding: const EdgeInsets.all(8.0),
       child: Column(
@@ -284,8 +254,8 @@ class _RecurrentTaskInfoWidgetState extends State<RecurrentTaskInfoWidget> {
             spacing: 8,
             runSpacing: 8,
             children: List.generate(_totalUnits, (index) {
-              DateTime weekStart = firstMonday.add(Duration(days: index * 7));
-              DateTime weekEnd = weekStart.add(Duration(days: 6));
+              DateTime weekStart = _units[index];
+              DateTime weekEnd = addDays(weekStart, 6);
               String dateRange = '${DateFormat('d MMM').format(weekStart)} - ${DateFormat('d MMM').format(weekEnd)}';
               bool isCompleted = index < _completionStatus.length && _completionStatus[index];
               bool isCurrent = _isCurrentPeriod(weekStart, index);

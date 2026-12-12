@@ -2,8 +2,11 @@ import 'package:tasks/models/todo_recurrent.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/services/task_completions_service.dart';
 import 'package:tasks/services/tasks_service.dart';
+import 'package:tasks/utils/date_utils.dart';
 
 class RecurringTasksService {
+  static const List<String> intervals = ['daily', 'weekly', 'monthly', 'yearly'];
+
   final _tasksService = locator<TasksService>();
   final _taskCompletionsService = locator<TaskCompletionsService>();
 
@@ -20,66 +23,22 @@ class RecurringTasksService {
     return allTasks.where((task) => task.collectionId == collectionId).toList();
   }
 
+  /// Ids of tasks completed in the current period of [interval].
+  Future<Set<int>> _completedInCurrentPeriod(String interval) {
+    final period = currentPeriod(interval);
+    return _taskCompletionsService.getCompletedTaskIds(period.start, period.end);
+  }
+
+  /// For every task: is it done in the current period of its own interval
+  /// (today / this ISO week / this month / this year)?
   Future<Map<int, bool>> getTodayCompletionStatuses(List<TodoRecurrent> tasks) async {
+    final completedByInterval = <String, Set<int>>{};
     final completionStatus = <int, bool>{};
-    final now = DateTime.now();
 
     for (final task in tasks) {
-      DateTime startDate;
-      DateTime endDate;
-
-      switch (task.recurrenceInterval?.toLowerCase()) {
-        case 'weekly':
-          final daysSinceMonday = (now.weekday - DateTime.monday) % 7;
-          startDate = now.subtract(Duration(days: daysSinceMonday));
-          endDate = startDate.add(const Duration(days: 6));
-          break;
-        case 'monthly':
-          startDate = DateTime(now.year, now.month, 1);
-          endDate = DateTime(now.year, now.month + 1, 0);
-          break;
-        case 'yearly':
-          startDate = DateTime(now.year, 1, 1);
-          endDate = DateTime(now.year, 12, 31);
-          break;
-        case 'daily':
-        default:
-          startDate = now.copyWith(hour: 0, minute: 0, second: 0, millisecond: 0);
-          endDate = startDate;
-          break;
-      }
-
-      final completions = await _taskCompletionsService.getTaskCompletions(
-        task.id,
-        startDate,
-        endDate,
-        400,
-      );
-
-      bool isCompleted;
-      switch (task.recurrenceInterval?.toLowerCase()) {
-        case 'weekly':
-          isCompleted = completions.any((completion) =>
-              completion.isAfter(startDate.subtract(const Duration(days: 1))) &&
-              completion.isBefore(endDate.add(const Duration(days: 1))));
-          break;
-        case 'monthly':
-          isCompleted =
-              completions.any((completion) => completion.year == startDate.year && completion.month == startDate.month);
-          break;
-        case 'yearly':
-          isCompleted = completions.any((completion) => completion.year == startDate.year);
-          break;
-        case 'daily':
-        default:
-          isCompleted = completions.any((completion) =>
-              completion.year == startDate.year &&
-              completion.month == startDate.month &&
-              completion.day == startDate.day);
-          break;
-      }
-
-      completionStatus[task.id] = isCompleted;
+      final interval = _normalize(task.recurrenceInterval);
+      final completed = completedByInterval[interval] ??= await _completedInCurrentPeriod(interval);
+      completionStatus[task.id] = completed.contains(task.id);
     }
 
     return completionStatus;
@@ -93,5 +52,28 @@ class RecurringTasksService {
       'total': tasks.length,
       'completed': completionStatus.values.where((status) => status).length,
     };
+  }
+
+  /// Per interval: how many recurring tasks exist and how many of them are
+  /// already done in the current period (e.g. monthly: 2 of 5 this month).
+  Future<Map<String, ({int total, int completed})>> getCurrentPeriodStatsByInterval() async {
+    final tasks = await getTodayRecurringTasks();
+    final statuses = await getTodayCompletionStatuses(tasks);
+
+    final result = {for (final i in intervals) i: (total: 0, completed: 0)};
+    for (final task in tasks) {
+      final interval = _normalize(task.recurrenceInterval);
+      final current = result[interval] ?? (total: 0, completed: 0);
+      result[interval] = (
+        total: current.total + 1,
+        completed: current.completed + ((statuses[task.id] ?? false) ? 1 : 0),
+      );
+    }
+    return result;
+  }
+
+  static String _normalize(String? interval) {
+    final value = interval?.toLowerCase();
+    return intervals.contains(value) ? value! : 'daily';
   }
 }

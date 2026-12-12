@@ -13,6 +13,7 @@ import 'package:tasks/services/due_date_tasks_service.dart';
 import 'package:tasks/services/localization_service.dart';
 import 'package:tasks/services/recurring_tasks_service.dart';
 import 'package:tasks/services/tasks_service.dart';
+import 'package:tasks/services/update_provider.dart';
 import 'package:tasks/widgets/task_stats_completions_chart.dart';
 import 'package:tasks/widgets/task_stats_due_date_chart.dart';
 import 'package:tasks/widgets/localized_text.dart';
@@ -35,11 +36,12 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
   late Future<Map<String, int>> _recurringTasksStatsFuture;
   late Future<int> _todayTasksCountFuture;
   late Future<Map<String, int>> _regularTaskStatsFuture;
-  late Future<Map<String, int>> _recurrentTaskStatsFuture;
+  late Future<Map<String, ({int total, int completed})>> _recurrentPeriodStatsFuture;
   late AnimationController _animationController;
+  final _updateProvider = locator<UpdateProvider>();
   final GlobalKey<TaskStatsDueDateChartState> _dueDateKey = GlobalKey<TaskStatsDueDateChartState>();
   final GlobalKey<TaskCompletionsStatsChartState> _taskCompitaionsKey = GlobalKey<TaskCompletionsStatsChartState>();
-  late int _totalCompleted;
+  int _totalCompleted = 0;
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
   List<Todo> _searchResults = [];
@@ -53,18 +55,31 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
       duration: const Duration(milliseconds: 300),
       vsync: this,
     );
+    _loadFutures();
+    refreshData();
+    _loadCollections();
+    _searchController.addListener(_onSearchChanged);
+    _updateProvider.addListener(_onDataChanged);
+  }
+
+  void _loadFutures() {
     _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
     _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
     _todayTasksCountFuture = _tasksService.getTodayTasksCount();
     _regularTaskStatsFuture = _tasksService.getRegularTaskStats();
-    _recurrentTaskStatsFuture = _tasksService.getRecurrentTaskStats();
-    refreshData();
+    _recurrentPeriodStatsFuture = _recurringTasksService.getCurrentPeriodStatsByInterval();
+  }
+
+  /// Any DB write anywhere in the app ends up here (see UpdateProvider).
+  void _onDataChanged() {
+    if (!mounted) return;
+    setState(_refreshCharts);
     _loadCollections();
-    _searchController.addListener(_onSearchChanged);
   }
 
   void refreshData() async {
     final value = await _tasksService.getTotalCompletedTasks();
+    if (!mounted) return;
     setState(() {
       _totalCompleted = value;
     });
@@ -76,6 +91,7 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
     for (final collection in collections) {
       collectionsMap[collection.id] = collection;
     }
+    if (!mounted) return;
     setState(() {
       _collectionsMap = collectionsMap;
     });
@@ -83,6 +99,7 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
 
   Future<void> _searchTasks(String query) async {
     final results = await _tasksService.searchTasks(query);
+    if (!mounted) return;
     setState(() {
       _searchResults = results;
     });
@@ -211,6 +228,7 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
 
   @override
   void dispose() {
+    _updateProvider.removeListener(_onDataChanged);
     _animationController.dispose();
     _searchController.dispose();
     _searchOverlay?.remove();
@@ -272,11 +290,7 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
   }
 
   void _refreshCharts() {
-    _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
-    _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
-    _todayTasksCountFuture = _tasksService.getTodayTasksCount();
-    _regularTaskStatsFuture = _tasksService.getRegularTaskStats();
-    _recurrentTaskStatsFuture = _tasksService.getRecurrentTaskStats();
+    _loadFutures();
     _dueDateKey.currentState?.refreshData();
     _taskCompitaionsKey.currentState?.refreshData();
     refreshData();
@@ -289,7 +303,7 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
         FutureBuilder<Map<String, int>>(
           future: _regularTaskStatsFuture,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
+            if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             } else if (snapshot.hasError) {
               return const Center(child: Text('Error loading stats', style: TextStyle(color: Colors.red)));
@@ -324,83 +338,99 @@ class _MyHomePageState extends State<MyHomePage> with NavigationMixin, TickerPro
   }
 
   Widget _buildRecurrentStatsCards() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FutureBuilder<Map<String, int>>(
-          future: _recurrentTaskStatsFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            } else if (snapshot.hasError) {
-              return const Center(child: Text('Error loading recurrent stats', style: TextStyle(color: Colors.red)));
-            } else {
-              final stats = snapshot.data ?? {'daily': 0, 'weekly': 0, 'monthly': 0, 'yearly': 0};
-              return Column(
-                children: [
-                  // Первая строка: Daily и Weekly
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _navigateToRecurrentTasksPage('daily'),
-                          child: _buildStatCard(
-                            title: context.tr('recurrence.daily'),
-                            count: stats['daily']!,
-                            color: Colors.blueGrey,
-                            icon: Icons.repeat,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _navigateToRecurrentTasksPage('weekly'),
-                          child: _buildStatCard(
-                            title: context.tr('recurrence.weekly'),
-                            count: stats['weekly']!,
-                            color: Colors.amber,
-                            icon: Icons.repeat,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  // Вторая строка: Monthly и Yearly
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _navigateToRecurrentTasksPage('monthly'),
-                          child: _buildStatCard(
-                            title: context.tr('recurrence.monthly'),
-                            count: stats['monthly']!,
-                            color: Colors.indigo,
-                            icon: Icons.repeat,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _navigateToRecurrentTasksPage('yearly'),
-                          child: _buildStatCard(
-                            title: context.tr('recurrence.yearly'),
-                            count: stats['yearly']!,
-                            color: Colors.cyan,
-                            icon: Icons.repeat,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            }
-          },
-        ),
-      ],
+    return FutureBuilder<Map<String, ({int total, int completed})>>(
+      future: _recurrentPeriodStatsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        } else if (snapshot.hasError) {
+          return Center(
+            child: Text(context.tr('common.error_loading_tasks'), style: const TextStyle(color: Colors.red)),
+          );
+        }
+
+        final stats = snapshot.data ?? {};
+        ({int total, int completed}) statFor(String interval) => stats[interval] ?? (total: 0, completed: 0);
+
+        Widget tile(String interval, String titleKey, String periodKey, Color color) {
+          return Expanded(
+            child: GestureDetector(
+              onTap: () => _navigateToRecurrentTasksPage(interval),
+              child: _buildRecurrentPeriodCard(
+                title: context.tr(titleKey),
+                period: context.tr(periodKey),
+                stat: statFor(interval),
+                color: color,
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            Row(
+              children: [
+                tile('daily', 'recurrence.daily', 'stats.period_today', Colors.blueGrey),
+                const SizedBox(width: 8),
+                tile('weekly', 'recurrence.weekly', 'stats.period_this_week', Colors.amber.shade800),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                tile('monthly', 'recurrence.monthly', 'stats.period_this_month', Colors.indigo),
+                const SizedBox(width: 8),
+                tile('yearly', 'recurrence.yearly', 'stats.period_this_year', Colors.cyan.shade700),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Tile "completed / total in the current period" for one recurrence type.
+  Widget _buildRecurrentPeriodCard({
+    required String title,
+    required String period,
+    required ({int total, int completed}) stat,
+    required Color color,
+  }) {
+    final allDone = stat.total > 0 && stat.completed == stat.total;
+    final tileColor = allDone ? Colors.green.shade600 : color;
+    final progress = stat.total == 0 ? 0.0 : stat.completed / stat.total;
+
+    return Container(
+      padding: const EdgeInsets.all(12.0),
+      decoration: BoxDecoration(
+        color: tileColor.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8.0),
+        border: Border.all(color: tileColor.withValues(alpha: 0.3), width: 1),
+      ),
+      child: Column(
+        children: [
+          Icon(allDone ? Icons.check_circle : Icons.repeat, color: tileColor, size: 28),
+          const SizedBox(height: 6),
+          Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: tileColor)),
+          const SizedBox(height: 4),
+          Text(
+            '${stat.completed}/${stat.total}',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: tileColor),
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 6,
+              color: tileColor,
+              backgroundColor: tileColor.withValues(alpha: 0.15),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(period, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+        ],
+      ),
     );
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/models/subtodo.dart';
 import 'package:tasks/models/todo_collection.dart';
@@ -50,6 +51,7 @@ class _RegularTaskItemState extends State<RegularTaskItem> {
     final subTasks = await _subTasksService.getItemsByField<SubTodo>({
       'task_id': widget.task.id,
     });
+    if (!mounted) return;
     setState(() {
       _subTasks = subTasks ?? [];
     });
@@ -126,6 +128,7 @@ class _RegularTaskItemState extends State<RegularTaskItem> {
           Expanded(
               child: InkWell(
             onTap: () => widget.onTaskTap(widget.task.id), // Переход к задаче при нажатии на текст
+            onLongPress: () => showAddCommentDialog(context, taskId: widget.task.id, taskName: widget.task.name),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -150,6 +153,7 @@ class _RegularTaskItemState extends State<RegularTaskItem> {
               ],
             ),
           )),
+          CommentCountBadge(taskId: widget.task.id),
           if (widget.task.dueDate != null)
             Padding(
               padding: const EdgeInsets.only(right: 0.0),

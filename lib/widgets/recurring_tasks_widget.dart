@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/models/todo_fields.dart';
 import 'package:tasks/models/todo_recurrent.dart';
@@ -31,7 +32,7 @@ class _RecurringTasksWidgetState extends State<RecurringTasksWidget>
   final _tasksService = locator<TasksService>();
   final _taskCompletionsService = locator<TaskCompletionsService>();
   final _updateProvider = locator<UpdateProvider>();
-  List<TodoRecurrent>? _tasks = [];
+  List<TodoRecurrent>? _tasks;
   Map<String, bool> _completionStatus = {};
   List<DateTime> _datesToShow = [];
   bool _isLoading = true;
@@ -59,18 +60,21 @@ class _RecurringTasksWidgetState extends State<RecurringTasksWidget>
   }
 
   Future<void> _loadTasks() async {
-    setState(() {
-      _isLoading = true;
-    });
+    // Spinner only on the very first load; reloads replace data in place.
+    if (_tasks == null && mounted) {
+      setState(() => _isLoading = true);
+    }
 
     final tasks = await _tasksService.getItemsByField<TodoRecurrent>(
         {TodoFields.recurrenceRule: widget.recurrenceType, TodoFields.collectionId: widget.collectionId});
-    _generateDatesToShow();
+    final dates = _generateDatesToShow();
+    final statuses = await _loadCompletionStatuses(tasks, dates);
 
-    await _loadCompletionStatuses(tasks);
-
+    if (!mounted) return;
     setState(() {
-      _tasks = tasks;
+      _tasks = tasks ?? [];
+      _datesToShow = dates;
+      _completionStatus = statuses;
       _isLoading = false;
     });
   }
@@ -80,138 +84,81 @@ class _RecurringTasksWidgetState extends State<RecurringTasksWidget>
     _loadTasks();
   }
 
-  void _generateDatesToShow() {
+  /// First day of every period shown as a column.
+  List<DateTime> _generateDatesToShow() {
     final now = DateTime.now();
-    _datesToShow = [];
-
-    final currentWeekStart = now.subtract(Duration(days: now.weekday - 1));
+    final dates = <DateTime>[];
 
     switch (widget.recurrenceType) {
       case 'daily':
+        final weekStart = startOfIsoWeek(now);
         for (int i = 0; i < 7; i++) {
-          _datesToShow.add(currentWeekStart.add(Duration(days: i)));
+          dates.add(addDays(weekStart, i));
         }
         break;
       case 'weekly':
-        final firstDayOfMonth = DateTime(now.year, now.month, 1);
-        final firstMonday = firstDayOfMonth.weekday == DateTime.monday
-            ? firstDayOfMonth
-            : firstDayOfMonth.add(Duration(days: DateTime.monday - firstDayOfMonth.weekday));
-        for (int i = 0; i < 5; i++) {
-          final monday = firstMonday.add(Duration(days: i * 7));
-          if (monday.month == now.month) {
-            _datesToShow.add(monday);
-          }
+        // Every ISO week that overlaps the current month (incl. the week of the 1st).
+        final lastDayOfMonth = DateTime(now.year, now.month + 1, 0);
+        for (var monday = startOfIsoWeek(DateTime(now.year, now.month, 1));
+            !monday.isAfter(lastDayOfMonth);
+            monday = addDays(monday, 7)) {
+          dates.add(monday);
         }
         break;
       case 'monthly':
-        final isFirstHalf = now.month <= 6;
-        final startMonth = isFirstHalf ? 1 : 7;
+        final startMonth = now.month <= 6 ? 1 : 7;
         for (int i = 0; i < 6; i++) {
-          _datesToShow.add(DateTime(now.year, startMonth + i, 1));
+          dates.add(DateTime(now.year, startMonth + i, 1));
         }
         break;
       case 'yearly':
-        _datesToShow.add(DateTime(now.year, 1, 1));
+        dates.add(DateTime(now.year, 1, 1));
         break;
     }
+    return dates;
   }
 
-  Future<void> _loadCompletionStatuses(List<TodoRecurrent>? tasks) async {
-    _completionStatus = {};
+  Future<Map<String, bool>> _loadCompletionStatuses(List<TodoRecurrent>? tasks, List<DateTime> dates) async {
+    final statuses = <String, bool>{};
+    if (tasks == null || tasks.isEmpty || dates.isEmpty) return statuses;
 
-    if (tasks == null) return;
-    if (tasks.isEmpty || _datesToShow.isEmpty) return;
-
-    final startDate = _datesToShow.first;
-    final endDate = _datesToShow.last;
-
-    final adjustedEndDate = widget.recurrenceType == 'daily'
-        ? endDate
-        : widget.recurrenceType == 'weekly'
-            ? endDate.add(const Duration(days: 6))
-            : widget.recurrenceType == 'monthly'
-                ? DateTime(endDate.year, endDate.month + 1, 0)
-                : DateTime(endDate.year, 12, 31);
+    final startDate = periodFor(widget.recurrenceType, dates.first).start;
+    final endDate = periodFor(widget.recurrenceType, dates.last).end;
 
     for (final task in tasks) {
-      final completions = await _taskCompletionsService.getTaskCompletions(task.id, startDate, adjustedEndDate, 400);
+      final completions = await _taskCompletionsService.getTaskCompletions(task.id, startDate, endDate, 400);
 
-      for (final date in _datesToShow) {
-        String key = _getCompletionKey(task.id, date);
-
-        switch (widget.recurrenceType) {
-          case 'daily':
-            _completionStatus[key] = completions.any((completion) =>
-                completion.year == date.year && completion.month == date.month && completion.day == date.day);
-            break;
-          case 'weekly':
-            final weekStart = date;
-            final weekEnd = weekStart.add(const Duration(days: 6));
-            _completionStatus[key] = completions.any((completion) =>
-                completion.isAfter(weekStart.subtract(const Duration(days: 1))) &&
-                completion.isBefore(weekEnd.add(const Duration(days: 1))));
-            break;
-          case 'monthly':
-            _completionStatus[key] =
-                completions.any((completion) => completion.year == date.year && completion.month == date.month);
-            break;
-          case 'yearly':
-            _completionStatus[key] = completions.any((completion) => completion.year == date.year);
-            break;
-        }
+      for (final date in dates) {
+        final period = periodFor(widget.recurrenceType, date);
+        statuses[_getCompletionKey(task.id, date)] =
+            completions.any((c) => !c.isBefore(period.start) && !c.isAfter(period.end));
       }
     }
+    return statuses;
   }
 
   bool _isCurrentPeriod(DateTime date) {
-    final now = DateTime.now();
-    switch (widget.recurrenceType) {
-      case 'daily':
-        return date.year == now.year && date.month == now.month && date.day == now.day;
-      case 'weekly':
-        final currentWeekStart = now.subtract(Duration(days: now.weekday - 1));
-        final dateWeekStart = date.subtract(Duration(days: date.weekday - 1));
-        return currentWeekStart.year == dateWeekStart.year &&
-            getISOWeekNumber(currentWeekStart) == getISOWeekNumber(dateWeekStart);
-      case 'monthly':
-        return date.year == now.year && date.month == now.month;
-      case 'yearly':
-        return date.year == now.year;
-      default:
-        return false;
-    }
+    return periodFor(widget.recurrenceType, date).start == currentPeriod(widget.recurrenceType).start;
   }
 
   String _getCompletionKey(int taskId, DateTime date) {
-    switch (widget.recurrenceType) {
-      case 'daily':
-        return '$taskId-${DateFormat('yyyy-MM-dd').format(date)}';
-      case 'weekly':
-        final weekNumber = getISOWeekNumber(date);
-        return '$taskId-${date.year}-W$weekNumber';
-      case 'monthly':
-        return '$taskId-${DateFormat('yyyy-MM').format(date)}';
-      case 'yearly':
-        return '$taskId-${DateFormat('yyyy').format(date)}';
-      default:
-        return '$taskId-${DateFormat('yyyy-MM-dd').format(date)}';
-    }
+    final start = periodFor(widget.recurrenceType, date).start;
+    return '$taskId-${DateFormat('yyyy-MM-dd').format(start)}';
   }
 
   Future<void> _toggleTaskCompletion(TodoRecurrent task, DateTime date) async {
     final key = _getCompletionKey(task.id, date);
     final isCurrentlyCompleted = _completionStatus[key] ?? false;
 
-    if (isCurrentlyCompleted) {
-      await _taskCompletionsService.markTaskAsNotCompleted(task.id, date);
-    } else {
-      await _taskCompletionsService.markTaskAsCompleted(task.id, date);
-    }
-
     setState(() {
       _completionStatus[key] = !isCurrentlyCompleted;
     });
+
+    if (isCurrentlyCompleted) {
+      await _taskCompletionsService.markTaskAsNotCompleted(task.id, date, recurrenceRule: widget.recurrenceType);
+    } else {
+      await _taskCompletionsService.markTaskAsCompleted(task.id, periodFor(widget.recurrenceType, date).start);
+    }
   }
 
   String _formatColumnHeader(DateTime date) {
@@ -411,6 +358,7 @@ class _RecurringTasksWidgetState extends State<RecurringTasksWidget>
                             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                             child: GestureDetector(
                               onTap: () => widget.onTaskTap(task.id),
+                              onLongPress: () => showAddCommentDialog(context, taskId: task.id, taskName: task.name),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [

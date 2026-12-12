@@ -216,7 +216,11 @@
     "due_date_overview": "Обзор сроков выполнения",
     "completion_trends": "Тенденции выполнения",
     "recurring_tasks_header": "Повторяющиеся задачи",
-    "incomplete": "Не выполнено"
+    "incomplete": "Не выполнено",
+    "period_today": "сегодня",
+    "period_this_week": "на этой неделе",
+    "period_this_month": "в этом месяце",
+    "period_this_year": "в этом году"
   },
   "notifications": {
     "notifications": "Уведомления",
@@ -242,6 +246,20 @@
     "error_loading_tasks": "Ошибка загрузки задач",
     "list_item_bullet": "•",
     "created_at": "Создано"
+  },
+  "comments": {
+    "title": "Комментарии",
+    "add_hint": "Напишите комментарий…",
+    "add": "Добавить комментарий",
+    "add_comment": "Добавить комментарий",
+    "added": "Комментарий добавлен",
+    "edit": "Изменить комментарий",
+    "delete": "Удалить",
+    "delete_confirm": "Удалить комментарий?",
+    "edited": "изменён",
+    "empty": "Комментариев пока нет",
+    "save": "Сохранить",
+    "cancel": "Отмена"
   },
   "task_details": {
     "task_details": "Детали задачи",

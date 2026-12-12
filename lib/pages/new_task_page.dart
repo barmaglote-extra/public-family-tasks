@@ -5,6 +5,7 @@ import 'package:tasks/models/subtodo_data.dart';
 import 'package:tasks/models/todo_collection.dart';
 import 'package:tasks/models/todo_data.dart';
 import 'package:tasks/services/collections_service.dart';
+import 'package:tasks/services/comments_service.dart';
 import 'package:tasks/services/sub_tasks_service.dart';
 import 'package:tasks/services/tasks_service.dart';
 import 'package:tasks/services/templates_service.dart';
@@ -52,7 +53,6 @@ class NewTaskPage extends StatefulWidget {
 class _NewTasksPageState extends State<NewTaskPage> {
   final TextEditingController _textController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  final TextEditingController _commentsController = TextEditingController();
   final TextEditingController _dueDateController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   ToDoCollection? collection;
@@ -65,6 +65,7 @@ class _NewTasksPageState extends State<NewTaskPage> {
 
   List<Map<String, dynamic>> subTasks = [];
   bool _isImportedTask = false; // Flag to track if this is imported
+  List<String> _importedComments = []; // Comments of an imported (shared) task
 
   // AI
   final stt.SpeechToText _speech = stt.SpeechToText();
@@ -114,37 +115,35 @@ class _NewTasksPageState extends State<NewTaskPage> {
       recurrenceRule: repeatPeriod ?? '',
       isCompleted: 0,
       description: _descriptionController.text,
-      comments: _commentsController.text,
+      comments: '',
       urgency: urgency ?? 0,
       dueDate: DateTime.tryParse(_dueDateController.value.text)?.millisecondsSinceEpoch,
     );
 
-    await widget._tasksService.addItem(todoData);
+    // Use the id returned by the insert (looking the task up by name used to
+    // attach subtasks to an older task with the same name).
+    final taskId = await widget._tasksService.addItem(todoData);
+    final commentsService = locator<CommentsService>();
 
-    final addedTask = await widget._tasksService.getItemsByFilter(
-      where: 'name = ? AND collection_id = ?',
-      whereArgs: [
-        _textController.text,
-        (widget.collectionId != null && widget.collectionId != -1) ? widget.collectionId! : selectedCollection!.id
-      ],
-    );
+    for (final text in _importedComments) {
+      await commentsService.addComment(taskId: taskId, text: text);
+    }
 
-    if (addedTask != null && addedTask.isNotEmpty) {
-      final taskId = addedTask.first.id;
-
-      for (int i = 0; i < subTasks.length; i++) {
-        final subTask = subTasks[i];
-        final subTaskData = SubTodoData(
-          name: subTask['name']!.text,
-          taskId: taskId,
-          isCompleted: 0,
-          dueDate: DateTime.tryParse(subTask['dueDate']!.text)?.millisecondsSinceEpoch,
-          description: '',
-          comments: '',
-          urgency: null,
-          orderIndex: i,
-        );
-        await widget._subTasksService.addItem(subTaskData);
+    for (int i = 0; i < subTasks.length; i++) {
+      final subTask = subTasks[i];
+      final subTaskData = SubTodoData(
+        name: subTask['name']!.text,
+        taskId: taskId,
+        isCompleted: 0,
+        dueDate: DateTime.tryParse(subTask['dueDate']!.text)?.millisecondsSinceEpoch,
+        description: '',
+        comments: '',
+        urgency: null,
+        orderIndex: i,
+      );
+      final subTaskId = await widget._subTasksService.addItem(subTaskData);
+      for (final text in (subTask['comments'] as List<String>? ?? const <String>[])) {
+        await commentsService.addComment(taskId: taskId, subtaskId: subTaskId, text: text);
       }
     }
 
@@ -395,8 +394,11 @@ class _NewTasksPageState extends State<NewTaskPage> {
             'uid': UniqueKey().toString(),
             'name': TextEditingController(text: subtask['name'] ?? ''),
             'dueDate': dueDateController,
+            'comments': List<String>.from(subtask['comments'] as List? ?? const []),
           };
         }).toList();
+
+        _importedComments = List<String>.from(widget.importedTaskData!['comments'] as List? ?? const []);
       });
 
       // Show import notification
@@ -462,7 +464,7 @@ class _NewTasksPageState extends State<NewTaskPage> {
     if (mounted && Navigator.canPop(context)) {
       Navigator.pop(context, true);
     } else {
-      Navigator.pushNamed(context, "/");
+      Navigator.pushNamedAndRemoveUntil(context, "/", (_) => false);
     }
   }
 

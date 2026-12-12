@@ -216,7 +216,11 @@
     "due_date_overview": "Überblick über Fälligkeitsdaten",
     "completion_trends": "Abschlusstrends",
     "recurring_tasks_header": "Wiederkehrende Aufgaben",
-    "incomplete": "Nicht abgeschlossen"
+    "incomplete": "Nicht abgeschlossen",
+    "period_today": "heute",
+    "period_this_week": "diese Woche",
+    "period_this_month": "diesen Monat",
+    "period_this_year": "dieses Jahr"
   },
   "notifications": {
     "notifications": "Benachrichtigungen",
@@ -242,6 +246,20 @@
     "error_loading_tasks": "Fehler beim Laden der Aufgaben",
     "list_item_bullet": "•",
     "created_at": "Erstellt am"
+  },
+  "comments": {
+    "title": "Kommentare",
+    "add_hint": "Kommentar schreiben…",
+    "add": "Kommentar hinzufügen",
+    "add_comment": "Kommentar hinzufügen",
+    "added": "Kommentar hinzugefügt",
+    "edit": "Kommentar bearbeiten",
+    "delete": "Löschen",
+    "delete_confirm": "Kommentar löschen?",
+    "edited": "bearbeitet",
+    "empty": "Noch keine Kommentare",
+    "save": "Speichern",
+    "cancel": "Abbrechen"
   },
   "task_details": {
     "task_details": "Aufgaben Details",

@@ -34,7 +34,11 @@ class CollectionsService {
   }
 
   Future<void> deleteCollection(int collectionId) async {
+    const tasksOfCollection = 'task_id IN (SELECT id FROM tasks WHERE collection_id = ?)';
     final operations = [
+      (txn) => _db.deleteItems(txn, 'task_comments', tasksOfCollection, [collectionId]),
+      (txn) => _db.deleteItems(txn, 'task_completions', tasksOfCollection, [collectionId]),
+      (txn) => _db.deleteItems(txn, 'subtasks', tasksOfCollection, [collectionId]),
       (txn) => _db.deleteItems(txn, 'collections', 'id = ?', [collectionId]),
       (txn) => _db.deleteItems(txn, 'tasks', 'collection_id = ?', [collectionId]),
     ];

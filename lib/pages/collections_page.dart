@@ -11,6 +11,7 @@ import 'package:tasks/services/collections_service.dart';
 import 'package:tasks/services/due_date_tasks_service.dart';
 import 'package:tasks/services/recurring_tasks_service.dart';
 import 'package:tasks/services/tasks_service.dart';
+import 'package:tasks/services/update_provider.dart';
 import 'package:tasks/models/todo_fields.dart';
 
 class CollectionsPage extends StatefulWidget {
@@ -29,6 +30,7 @@ class _CollectionsPageState extends State<CollectionsPage> with NavigationMixin,
   late Future<int> _todayTasksCountFuture;
   final _dueDateTasksService = locator<DueDateTasksService>();
   final _recurringTasksService = locator<RecurringTasksService>();
+  final _updateProvider = locator<UpdateProvider>();
 
   List<ToDoCollection> collections = [];
   Map<int, Map<String, int>> taskStats = {};
@@ -42,13 +44,32 @@ class _CollectionsPageState extends State<CollectionsPage> with NavigationMixin,
     super.initState();
     _loadGridModePreference();
     _loadData();
+    _loadBadges();
+    _updateProvider.addListener(_onDataChanged);
+  }
+
+  @override
+  void dispose() {
+    _updateProvider.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _loadBadges() {
     _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
     _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
     _todayTasksCountFuture = _tasksService.getTodayTasksCount();
   }
 
+  /// Called after any DB write in the app (see UpdateProvider).
+  void _onDataChanged() {
+    if (!mounted) return;
+    _loadData();
+    setState(_loadBadges);
+  }
+
   Future<void> _loadGridModePreference() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _showTaskGridMode = prefs.getBool(_gridModeKey) ?? false;
     });
@@ -88,8 +109,13 @@ class _CollectionsPageState extends State<CollectionsPage> with NavigationMixin,
     }
   }
 
+  bool _loadedOnce = false;
+  int _loadGeneration = 0;
+
   Future<void> _loadData() async {
-    setState(() => isLoading = true);
+    // Spinner only for the first load; later reloads update in place.
+    if (!_loadedOnce) setState(() => isLoading = true);
+    final generation = ++_loadGeneration;
     final collectionsData = await _collectionsService.getItems();
     final stats = <int, Map<String, int>>{};
     final regularTasksMap = <int, List<TodoRegular>>{};
@@ -103,6 +129,8 @@ class _CollectionsPageState extends State<CollectionsPage> with NavigationMixin,
       regularTasksMap[collection.id] = regularTasks ?? [];
     }
 
+    if (!mounted || generation != _loadGeneration) return;
+    _loadedOnce = true;
     setState(() {
       collections = collectionsData;
       taskStats = stats;
@@ -172,7 +200,7 @@ class _CollectionsPageState extends State<CollectionsPage> with NavigationMixin,
     if (mounted && Navigator.canPop(context)) {
       Navigator.pop(context, true);
     } else {
-      Navigator.pushNamed(context, "/");
+      Navigator.pushNamedAndRemoveUntil(context, "/", (_) => false);
     }
   }
 

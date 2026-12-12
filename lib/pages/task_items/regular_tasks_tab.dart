@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/models/todo.dart';
 import 'package:tasks/models/todo_regular.dart';
 import 'package:tasks/models/todo_collection.dart';
@@ -52,6 +53,18 @@ class _RegularTasksTabState extends State<RegularTasksTab> {
   }
 
   @override
+  void didUpdateWidget(covariant RegularTasksTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The parent reloads its task lists after data changes; load subtasks for
+    // the new lists as well (the UpdateProvider callback may have run with
+    // the old ones).
+    if (!identical(oldWidget.incompleteTasks, widget.incompleteTasks) ||
+        !identical(oldWidget.completedTasks, widget.completedTasks)) {
+      _loadSubTasksForAllTasks();
+    }
+  }
+
+  @override
   void dispose() {
     _updateProvider.removeListener(_loadSubTasksForAllTasks);
     super.dispose();
@@ -79,7 +92,6 @@ class _RegularTasksTabState extends State<RegularTasksTab> {
     await _subTasksService.updateItemById(subTaskId, {
       'is_completed': isCompleted ? 1 : 0,
     });
-    _updateProvider.notifyListeners();
     await _loadSubTasksForAllTasks();
   }
 
@@ -392,17 +404,23 @@ class _RegularTasksTabState extends State<RegularTasksTab> {
                           ],
                         ],
                       ),
-                      trailing: (todo.urgency != null && todo.urgency! > 0)
-                          ? Container(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CommentCountBadge(taskId: todo.id),
+                          if (todo.urgency != null && todo.urgency! > 0)
+                            Container(
                               margin: const EdgeInsets.only(left: 8.0),
                               child: Icon(
                                 Icons.priority_high,
                                 color: _getUrgencyColor(todo.urgency),
                                 size: 20,
                               ),
-                            )
-                          : null,
+                            ),
+                        ],
+                      ),
                       onTap: () => widget.onTaskTap(todo.id),
+                      onLongPress: () => showAddCommentDialog(context, taskId: todo.id, taskName: todo.name),
                     ),
                   ),
                 ),

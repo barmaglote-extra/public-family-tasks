@@ -35,7 +35,7 @@ class TaskCompletionsStatsChartState extends State<TaskCompletionsStatsChart> {
         FutureBuilder<Map<String, int>>(
           future: _taskStats,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
+            if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
               return const SizedBox(
                 height: 100,
                 child: Center(child: CircularProgressIndicator()),

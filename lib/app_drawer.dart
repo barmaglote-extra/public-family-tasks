@@ -97,7 +97,7 @@ class AppDrawer extends StatelessWidget {
                   future: _dueDateTasksStatsFuture,
                   builder: (context, snapshot) {
                     Widget trailingWidget;
-                    if (snapshot.connectionState == ConnectionState.waiting) {
+                    if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                       trailingWidget =
                           Text(localizationService.translate('common.loading'), style: const TextStyle(fontSize: 12));
                     } else if (snapshot.hasError) {
@@ -138,7 +138,7 @@ class AppDrawer extends StatelessWidget {
                   future: _recurringTasksStatsFuture,
                   builder: (context, snapshot) {
                     Widget trailingWidget;
-                    if (snapshot.connectionState == ConnectionState.waiting) {
+                    if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                       trailingWidget =
                           Text(localizationService.translate('common.loading'), style: const TextStyle(fontSize: 12));
                     } else if (snapshot.hasError) {

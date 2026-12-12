@@ -13,12 +13,9 @@ class SubTasksService {
     _db = locator<SQLLiteDB>();
   }
 
-  Future<void> addItem(SubTodoData todoData) async {
-    try {
-      await _db.addItem(_entity, todoData.toMap());
-    } catch (e) {
-      rethrow;
-    }
+  /// Inserts the subtask and returns its id.
+  Future<int> addItem(SubTodoData todoData) {
+    return _db.addItem(_entity, todoData.toMap());
   }
 
   Future<SubTodo?> getItemById(int id) async {
@@ -61,7 +58,10 @@ class SubTasksService {
   }
 
   Future<void> deleteItemById(int id) async {
-    await _db.deleteItemById(_entity, id);
+    await _db.executeInTransaction([
+      (txn) => _db.deleteItems(txn, 'task_comments', 'subtask_id = ?', [id]),
+      (txn) => _db.deleteItems(txn, _entity, 'id = ?', [id]),
+    ]);
   }
 
   Future<void> updateSubTasksOrder(List<SubTodo> subTasks) async {

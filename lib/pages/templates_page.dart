@@ -25,20 +25,25 @@ class _TemplatesPageState extends State<TemplatesPage> with BackButtonMixin {
   void initState() {
     super.initState();
     _loadTemplates();
+    _updateProvider.addListener(_loadTemplates);
+  }
+
+  @override
+  void dispose() {
+    _updateProvider.removeListener(_loadTemplates);
+    super.dispose();
   }
 
   Future<void> _loadTemplates() async {
-    setState(() {
-      _isLoading = true;
-    });
-
     try {
       final templates = await _templatesService.getAllTemplates();
+      if (!mounted) return;
       setState(() {
         _templates = templates;
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });

@@ -24,10 +24,11 @@ import 'package:tasks/widgets/collection_dropdown.dart';
 import 'package:tasks/widgets/date_picker_field.dart';
 import 'package:tasks/widgets/recurrent_task_info_widget.dart';
 import 'package:tasks/widgets/repeat_period_dropdown.dart';
-import 'package:tasks/widgets/task_comments_field.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/widgets/task_description_field.dart';
 import 'package:tasks/widgets/task_name_field.dart';
 import 'package:tasks/widgets/urgency_dropdown.dart';
+import 'package:tasks/utils/date_utils.dart';
 import 'package:provider/provider.dart';
 import 'package:tasks/services/localization_service.dart';
 import 'package:tasks/widgets/localized_text.dart';
@@ -58,7 +59,6 @@ class _TasksPageState extends State<TaskPage> {
   String? repeatPeriod;
   final TextEditingController _nameFieldController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  final TextEditingController _commentsController = TextEditingController();
   final TextEditingController _dueDateController = TextEditingController();
   var _notifications = List<TaskNotification>.empty();
   List<SubTodo> _subTasks = [];
@@ -77,6 +77,7 @@ class _TasksPageState extends State<TaskPage> {
 
   Future<void> _loadData() async {
     final data = await widget._collectionsService.getItems();
+    if (!mounted) return;
     setState(() {
       allCollections = data;
     });
@@ -84,6 +85,7 @@ class _TasksPageState extends State<TaskPage> {
 
   Future<void> _loadTask() async {
     final data = await widget._tasksService.getItemById(widget.taskId);
+    if (!mounted) return;
     setState(() {
       task = data;
       if (data != null) {
@@ -105,6 +107,7 @@ class _TasksPageState extends State<TaskPage> {
   Future<void> _loadCollection() async {
     if (task == null) return;
     final data = await widget._collectionsService.getItemById(task!.collectionId);
+    if (!mounted) return;
     setState(() {
       collection = data;
     });
@@ -113,6 +116,7 @@ class _TasksPageState extends State<TaskPage> {
   Future<void> _loadNotifications() async {
     final data = await widget._notificationService.getNotificationsByTaskId(widget.taskId, false) ??
         List<TaskNotification>.empty();
+    if (!mounted) return;
     setState(() {
       _notifications = data;
     });
@@ -120,6 +124,7 @@ class _TasksPageState extends State<TaskPage> {
 
   Future<void> _loadSubTasks() async {
     final subTasks = await widget._subTasksService.getItemsByField<SubTodo>({'task_id': widget.taskId});
+    if (!mounted) return;
     setState(() {
       _subTasks = subTasks ?? [];
       subTaskControllers = _subTasks.map((subTask) {
@@ -303,7 +308,7 @@ class _TasksPageState extends State<TaskPage> {
 
       int? dueDateMilliseconds;
       if (_dueDateController.text.isNotEmpty) {
-        final parsedDate = DateTime.tryParse(_dueDateController.text);
+        final parsedDate = parseFormDate(_dueDateController.text);
         dueDateMilliseconds = parsedDate?.millisecondsSinceEpoch;
       } else if (task?.taskType == 'regular' && (task as TodoRegular).dueDate != null) {
         dueDateMilliseconds = (task as TodoRegular).dueDate!.millisecondsSinceEpoch;
@@ -312,7 +317,6 @@ class _TasksPageState extends State<TaskPage> {
       await widget._tasksService.updateItemById(task!.id, {
         TodoFields.name: _nameFieldController.text,
         TodoFields.description: _descriptionController.text,
-        TodoFields.comments: _commentsController.text,
         TodoFields.urgency: urgency,
         TodoFields.recurrenceRule: repeatPeriod,
         TodoFields.collectionId: selectedCollection!.id,
@@ -386,7 +390,6 @@ class _TasksPageState extends State<TaskPage> {
       setState(() {
         _nameFieldController.text = task!.name;
         _descriptionController.text = task!.description ?? '';
-        _commentsController.text = task!.comments ?? '';
         repeatPeriod = task?.taskType == 'recurrent' ? ((task as TodoRecurrent).recurrenceInterval ?? 'weekly') : '';
         if (task?.taskType == 'regular') {
           _dueDateController.text = (task as TodoRegular).dueDate != null
@@ -430,8 +433,9 @@ class _TasksPageState extends State<TaskPage> {
     await (task!.isCompleted
         ? widget._tasksService.markTaskAsNotCompleted(task!.id)
         : widget._tasksService.markTaskAsCompleted(task!.id));
+    _hasChanges = true;
 
-    _loadTask();
+    await _loadTask();
   }
 
   Future<void> _updateSubTaskState(int subTaskId, bool isCompleted) async {
@@ -476,7 +480,6 @@ class _TasksPageState extends State<TaskPage> {
   void dispose() {
     _nameFieldController.dispose();
     _descriptionController.dispose();
-    _commentsController.dispose();
     _dueDateController.dispose();
     for (var subTask in subTaskControllers) {
       (subTask['name'] as TextEditingController?)?.dispose();
@@ -608,16 +611,6 @@ class _TasksPageState extends State<TaskPage> {
                           },
                         ),
                         TaskDescriptionField(controller: _descriptionController),
-                        const SizedBox(height: 10),
-                        Consumer<LocalizationService>(
-                          builder: (context, localizationService, child) {
-                            return Text(
-                              localizationService.translate('task_details.comments'),
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blueGrey),
-                            );
-                          },
-                        ),
-                        TaskCommentsField(controller: _commentsController),
                         const SizedBox(height: 10),
                         Consumer<LocalizationService>(
                           builder: (context, localizationService, child) {
@@ -875,19 +868,6 @@ class _TasksPageState extends State<TaskPage> {
                             },
                           ),
                           Text(task?.description ?? 'Missing', style: const TextStyle(fontSize: 14)),
-                          if (task?.comments != null && task!.comments!.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            Consumer<LocalizationService>(
-                              builder: (context, localizationService, child) {
-                                return Text(
-                                  localizationService.translate('task_details.comments'),
-                                  style: const TextStyle(
-                                      fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blueGrey),
-                                );
-                              },
-                            ),
-                            Text(task!.comments!, style: const TextStyle(fontSize: 14)),
-                          ],
                           const SizedBox(height: 10),
                           Consumer<LocalizationService>(
                             builder: (context, localizationService, child) {
@@ -977,6 +957,12 @@ class _TasksPageState extends State<TaskPage> {
                   ),
                 ),
                 const SizedBox(height: 16),
+
+                // Comments: can be added/edited without entering edit mode
+                if (task != null) ...[
+                  CommentsSection(taskId: task!.id),
+                  const SizedBox(height: 16),
+                ],
 
                 // Completion Status Card (only for regular tasks in view mode)
                 if (task?.taskType == 'regular' && !_isEditMode) ...[

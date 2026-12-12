@@ -216,7 +216,11 @@
     "due_date_overview": "Due Date Overview",
     "completion_trends": "Completion Trends",
     "recurring_tasks_header": "Recurring Tasks",
-    "incomplete": "Incomplete"
+    "incomplete": "Incomplete",
+    "period_today": "today",
+    "period_this_week": "this week",
+    "period_this_month": "this month",
+    "period_this_year": "this year"
   },
   "notifications": {
     "notifications": "Notifications",
@@ -242,6 +246,20 @@
     "error_loading_tasks": "Error loading tasks",
     "list_item_bullet": "•",
     "created_at": "Created At"
+  },
+  "comments": {
+    "title": "Comments",
+    "add_hint": "Write a comment…",
+    "add": "Add comment",
+    "add_comment": "Add comment",
+    "added": "Comment added",
+    "edit": "Edit comment",
+    "delete": "Delete",
+    "delete_confirm": "Delete comment?",
+    "edited": "edited",
+    "empty": "No comments yet",
+    "save": "Save",
+    "cancel": "Cancel"
   },
   "task_details": {
     "task_details": "Task Details",

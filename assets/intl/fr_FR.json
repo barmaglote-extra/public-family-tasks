@@ -216,7 +216,11 @@
     "due_date_overview": "Aperçu des Dates d'Échéance",
     "completion_trends": "Tendances d'Achèvement",
     "recurring_tasks_header": "Tâches Récurrentes",
-    "incomplete": "Non terminées"
+    "incomplete": "Non terminées",
+    "period_today": "aujourd'hui",
+    "period_this_week": "cette semaine",
+    "period_this_month": "ce mois-ci",
+    "period_this_year": "cette année"
   },
   "notifications": {
     "notifications": "Notifications",
@@ -242,6 +246,20 @@
     "error_loading_tasks": "Échec du chargement des tâches",
     "list_item_bullet": "•",
     "created_at": "Créé le"
+  },
+  "comments": {
+    "title": "Commentaires",
+    "add_hint": "Écrire un commentaire…",
+    "add": "Ajouter un commentaire",
+    "add_comment": "Ajouter un commentaire",
+    "added": "Commentaire ajouté",
+    "edit": "Modifier le commentaire",
+    "delete": "Supprimer",
+    "delete_confirm": "Supprimer le commentaire ?",
+    "edited": "modifié",
+    "empty": "Aucun commentaire pour l'instant",
+    "save": "Enregistrer",
+    "cancel": "Annuler"
   },
   "task_details": {
     "task_details": "Détails de la Tâche",

@@ -4,10 +4,36 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:tasks/main.dart';
+import 'package:tasks/services/update_provider.dart';
 
 class SQLLiteDB {
   static final String dbFileName = 'tasks.db';
+  static const int schemaVersion = 15;
   Database? _database;
+
+  /// Signals every listening screen that data has changed.
+  void _notifyChanged() {
+    if (locator.isRegistered<UpdateProvider>()) {
+      locator<UpdateProvider>().notifyListeners();
+    }
+  }
+
+  static const String _createTaskCommentsTable = '''
+    CREATE TABLE IF NOT EXISTS task_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      subtask_id INTEGER,
+      text TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER,
+      FOREIGN KEY (task_id) REFERENCES tasks (id) ON DELETE CASCADE
+    )
+  ''';
+
+  static const String _createTaskCommentsIndex = '''
+    CREATE INDEX IF NOT EXISTS idx_task_comments ON task_comments (task_id, subtask_id)
+  ''';
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -19,6 +45,7 @@ class SQLLiteDB {
   /// Reset the database instance (used for backup restoration)
   void resetDatabase() {
     _database = null;
+    _notifyChanged();
   }
 
   /// Get the database file path
@@ -40,7 +67,7 @@ class SQLLiteDB {
 
     return await openDatabase(
       path,
-      version: 14,
+      version: schemaVersion,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -126,6 +153,9 @@ class SQLLiteDB {
         FOREIGN KEY (template_id) REFERENCES templates (id) ON DELETE CASCADE
       )
     ''');
+
+    await db.execute(_createTaskCommentsTable);
+    await db.execute(_createTaskCommentsIndex);
   }
 
   Future _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -291,6 +321,31 @@ class SQLLiteDB {
         }
       }
     }
+
+    // Multiple comments per task/subtask. The legacy single `comments` column
+    // becomes the first comment; the column itself is kept (but no longer used)
+    // so older backups stay compatible.
+    if (oldVersion < 15) {
+      try {
+        await db.execute(_createTaskCommentsTable);
+        await db.execute(_createTaskCommentsIndex);
+        final now = DateTime.now().millisecondsSinceEpoch;
+        await db.execute('''
+          INSERT INTO task_comments (task_id, subtask_id, text, created_at)
+          SELECT id, NULL, comments, ? FROM tasks
+          WHERE comments IS NOT NULL AND TRIM(comments) <> ''
+        ''', [now]);
+        await db.execute('''
+          INSERT INTO task_comments (task_id, subtask_id, text, created_at)
+          SELECT task_id, id, comments, ? FROM subtasks
+          WHERE task_id IS NOT NULL AND comments IS NOT NULL AND TRIM(comments) <> ''
+        ''', [now]);
+      } catch (e) {
+        if (kDebugMode) {
+          print('Failed to migrate comments to task_comments: $e');
+        }
+      }
+    }
   }
 
   Future<List<Map<String, dynamic>>> getItems(String collection) async {
@@ -301,12 +356,9 @@ class SQLLiteDB {
   Future<int> addItem(String collection, Map<String, dynamic> data) async {
     final db = await database;
 
-    try {
-      final id = await db.insert(collection, data);
-      return id;
-    } catch (e) {
-      rethrow;
-    }
+    final id = await db.insert(collection, data);
+    _notifyChanged();
+    return id;
   }
 
   Future<Map<String, dynamic>?> getItemByField(String collection, String field, dynamic value) async {
@@ -375,6 +427,7 @@ class SQLLiteDB {
       where: 'id = ?',
       whereArgs: [id],
     );
+    _notifyChanged();
   }
 
   Future<void> deleteItemById(String collection, int id) async {
@@ -384,6 +437,7 @@ class SQLLiteDB {
       where: 'id = ?',
       whereArgs: [id],
     );
+    _notifyChanged();
   }
 
   Future<int> countRecords(String tableName, {String? where, List<dynamic>? whereArgs}) async {
@@ -396,6 +450,13 @@ class SQLLiteDB {
   Future<void> deleteRecords(String table, String whereClause, List<dynamic> whereArgs) async {
     final db = await database;
     await db.delete(table, where: whereClause, whereArgs: whereArgs);
+    _notifyChanged();
+  }
+
+  /// Read-only raw query (for aggregates such as GROUP BY).
+  Future<List<Map<String, dynamic>>> rawQuery(String sql, [List<Object?>? args]) async {
+    final db = await database;
+    return db.rawQuery(sql, args);
   }
 
   Future<void> deleteItems(Transaction txn, String table, String where, List<dynamic> whereArgs) async {
@@ -410,6 +471,7 @@ class SQLLiteDB {
         await operation(txn);
       }
     });
+    _notifyChanged();
   }
 
   Future<Map<String, int>> getRegularTaskDueDateStats() async {

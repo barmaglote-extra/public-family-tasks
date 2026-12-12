@@ -216,7 +216,11 @@
     "due_date_overview": "Огляд термінів виконання",
     "completion_trends": "Тенденції виконання",
     "recurring_tasks_header": "Повторювані завдання",
-    "incomplete": "Не виконано"
+    "incomplete": "Не виконано",
+    "period_today": "сьогодні",
+    "period_this_week": "цього тижня",
+    "period_this_month": "цього місяця",
+    "period_this_year": "цього року"
   },
   "notifications": {
     "notifications": "Сповіщення",
@@ -242,6 +246,20 @@
     "error_loading_tasks": "Помилка завантаження завдань",
     "list_item_bullet": "•",
     "created_at": "Створено"
+  },
+  "comments": {
+    "title": "Коментарі",
+    "add_hint": "Напишіть коментар…",
+    "add": "Додати коментар",
+    "add_comment": "Додати коментар",
+    "added": "Коментар додано",
+    "edit": "Змінити коментар",
+    "delete": "Видалити",
+    "delete_confirm": "Видалити коментар?",
+    "edited": "змінено",
+    "empty": "Коментарів поки немає",
+    "save": "Зберегти",
+    "cancel": "Скасувати"
   },
   "task_details": {
     "task_details": "Деталі завдання",

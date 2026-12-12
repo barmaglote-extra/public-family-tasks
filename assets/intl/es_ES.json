@@ -216,7 +216,11 @@
     "due_date_overview": "Resumen de Fechas Límite",
     "completion_trends": "Tendencias de Finalización",
     "recurring_tasks_header": "Tareas Recurrentes",
-    "incomplete": "Incompletas"
+    "incomplete": "Incompletas",
+    "period_today": "hoy",
+    "period_this_week": "esta semana",
+    "period_this_month": "este mes",
+    "period_this_year": "este año"
   },
   "notifications": {
     "notifications": "Notificaciones",
@@ -242,6 +246,20 @@
     "error_loading_tasks": "Error al cargar las tareas",
     "list_item_bullet": "•",
     "created_at": "Creado en"
+  },
+  "comments": {
+    "title": "Comentarios",
+    "add_hint": "Escribe un comentario…",
+    "add": "Añadir comentario",
+    "add_comment": "Añadir comentario",
+    "added": "Comentario añadido",
+    "edit": "Editar comentario",
+    "delete": "Eliminar",
+    "delete_confirm": "¿Eliminar comentario?",
+    "edited": "editado",
+    "empty": "Aún no hay comentarios",
+    "save": "Guardar",
+    "cancel": "Cancelar"
   },
   "task_details": {
     "task_details": "Detalles de la Tarea",

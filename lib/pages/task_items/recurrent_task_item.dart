@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/models/todo_collection.dart';
 
 class RecurrentTaskItem extends StatelessWidget {
@@ -36,9 +37,16 @@ class RecurrentTaskItem extends StatelessWidget {
                 style: const TextStyle(color: Colors.grey, fontSize: 12, decorationStyle: TextDecorationStyle.wavy),
               )
             : null,
-        trailing: Text(task.recurrenceInterval ?? ''),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CommentCountBadge(taskId: task.id),
+            Text(task.recurrenceInterval ?? ''),
+          ],
+        ),
         leading: const Icon(Icons.refresh),
         onTap: () => onTaskTap(task.id),
+        onLongPress: () => showAddCommentDialog(context, taskId: task.id, taskName: task.name),
       ),
     );
   }

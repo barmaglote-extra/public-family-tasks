@@ -45,7 +45,7 @@ class TotalStatsDueDateState extends State<TotalStatsDueDate> {
         FutureBuilder<int>(
           future: _totalCompleted,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
+            if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
               return const SizedBox.shrink();
             } else if (snapshot.hasError) {
               return const Text(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tasks/widgets/comments_section.dart';
 import 'package:tasks/app_drawer.dart';
 import 'package:tasks/main.dart';
 import 'package:tasks/mixins/navigation_mixin.dart';
@@ -14,6 +15,7 @@ import 'package:tasks/services/due_date_tasks_service.dart';
 import 'package:tasks/services/recurring_tasks_service.dart';
 import 'package:tasks/services/task_completions_service.dart';
 import 'package:tasks/services/tasks_service.dart';
+import 'package:tasks/services/update_provider.dart';
 import 'package:tasks/widgets/localized_text.dart';
 
 class TodayRecurrentTasksPage extends StatefulWidget {
@@ -30,7 +32,8 @@ class TodayRecurrentTasksPage extends StatefulWidget {
 
 class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
     with NavigationMixin, BackButtonMixin, TickerProviderStateMixin {
-  Future<List<TodoRecurrent>> _tasksFuture = Future.value([]);
+  late Future<List<TodoRecurrent>> _tasksFuture;
+  final _updateProvider = locator<UpdateProvider>();
   Map<int, bool> _completionStatus = {};
   List<ToDoCollection>? collections;
   late Future<Map<String, int>> _dueDateTasksStatsFuture;
@@ -52,7 +55,26 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
     );
     _loadGridModePreference();
     _loadCollection();
+    _tasksFuture = _fetchTasks();
+    _loadBadges();
+    _updateProvider.addListener(_onDataChanged);
+  }
+
+  @override
+  void dispose() {
+    _updateProvider.removeListener(_onDataChanged);
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    if (!mounted) return;
+    _loadCollection();
     _loadTasks();
+    setState(_loadBadges);
+  }
+
+  void _loadBadges() {
     _dueDateTasksStatsFuture = _dueDateTasksService.getDueDateTasksStats();
     _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
     _todayTasksCountFuture = _tasksService.getTodayTasksCount();
@@ -60,6 +82,7 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
 
   Future<void> _loadGridModePreference() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _showTaskGridMode = prefs.getBool(_gridModeKey) ?? false;
     });
@@ -78,17 +101,21 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
     await _saveGridModePreference(newValue);
   }
 
-  Future<void> _loadTasks() async {
-    setState(() {
-      _tasksFuture = Future.value([]);
-    });
-
-    _tasksFuture = widget.recurrenceInterval != null
-        ? _tasksService.getTodayRecurrentTasksByInterval(widget.recurrenceInterval!)
-        : _recurringTasksService.getTodayRecurringTasks();
-    final tasks = await _tasksFuture;
+  /// Loads tasks and their completion statuses; statuses are stored before the
+  /// future completes so the FutureBuilder always renders consistent data.
+  Future<List<TodoRecurrent>> _fetchTasks() async {
+    final tasks = widget.recurrenceInterval != null
+        ? await _tasksService.getTodayRecurrentTasksByInterval(widget.recurrenceInterval!)
+        : await _recurringTasksService.getTodayRecurringTasks();
     _completionStatus = await widget._recurringTasksService.getTodayCompletionStatuses(tasks);
-    setState(() {});
+    return tasks;
+  }
+
+  void _loadTasks() {
+    if (!mounted) return;
+    setState(() {
+      _tasksFuture = _fetchTasks();
+    });
   }
 
   Future<void> _loadCollection() async {
@@ -107,44 +134,14 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
   }
 
   Future<void> _toggleTaskCompletion(TodoRecurrent task) async {
-    DateTime completionDate;
-
-    switch (task.recurrenceInterval?.toLowerCase()) {
-      case 'weekly':
-        final now = DateTime.now();
-        final daysSinceMonday = (now.weekday - DateTime.monday) % 7;
-        completionDate = now
-            .subtract(Duration(days: daysSinceMonday))
-            .copyWith(hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0);
-        break;
-      case 'monthly':
-        final now = DateTime.now();
-        completionDate = DateTime(now.year, now.month, 1);
-        break;
-      case 'daily':
-      default:
-        final now = DateTime.now();
-        completionDate = DateTime(now.year, now.month, now.day);
-        break;
-    }
-
-    final currentStatus = _completionStatus[task.id] ?? false;
-    final newStatus = !currentStatus;
+    final newStatus = !(_completionStatus[task.id] ?? false);
 
     setState(() {
       _completionStatus[task.id] = newStatus;
     });
 
-    if (newStatus) {
-      await widget._taskCompletionsService.markTaskAsCompleted(task.id, completionDate);
-    } else {
-      await widget._taskCompletionsService.markTaskAsNotCompleted(task.id, completionDate);
-    }
-
-    final tasks = await _tasksFuture;
-    _completionStatus = await widget._recurringTasksService.getTodayCompletionStatuses(tasks);
-    _recurringTasksStatsFuture = _recurringTasksService.getTodayRecurringTasksStats();
-    setState(() {});
+    // The DB write notifies UpdateProvider, which reloads this page.
+    await widget._taskCompletionsService.setCompletedInCurrentPeriod(task.id, task.recurrenceInterval, newStatus);
   }
 
   void _navigateToTaskPage(int taskId) async {
@@ -198,7 +195,7 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
     if (mounted && Navigator.canPop(context)) {
       Navigator.pop(context, true);
     } else {
-      Navigator.pushNamed(context, "/");
+      Navigator.pushNamedAndRemoveUntil(context, "/", (_) => false);
     }
   }
 
@@ -242,7 +239,7 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
         body: FutureBuilder<List<TodoRecurrent>>(
           future: _tasksFuture,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
+            if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError) {
@@ -524,14 +521,20 @@ class _TodayRecurrentTasksPageState extends State<TodayRecurrentTasksPage>
                     ),
                   ],
                 ),
-                trailing: task.urgency != null && task.urgency! > 0
-                    ? Icon(
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CommentCountBadge(taskId: task.id),
+                    if (task.urgency != null && task.urgency! > 0)
+                      Icon(
                         Icons.priority_high,
                         color: _getUrgencyColor(task.urgency),
                         size: 20,
-                      )
-                    : null,
+                      ),
+                  ],
+                ),
                 onTap: () => _navigateToTaskPage(task.id),
+                onLongPress: () => showAddCommentDialog(context, taskId: task.id, taskName: task.name),
               ),
             ),
           ),
